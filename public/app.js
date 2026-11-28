@@ -214,7 +214,7 @@ function render() {
   // my team select
   const ts = teamList();
   $("#mySel").innerHTML = `<option value="">— choose your team —</option>` + ts.map((t) => `<option value="${esc(t.key)}" ${S.cfg.myKey === t.key ? "selected" : ""}>${esc(t.name)} (${esc(t.year)})</option>`).join("");
-  $("#mySel").onchange = (e) => saveCfg({ myKey: e.target.value || null });
+  $("#mySel").onchange = (e) => setMyTeam(e.target.value || null);
   // board
   const my = S.teams[S.cfg.myKey];
   $("#boardList").innerHTML = ts.length ? ts.map((t) => {
@@ -226,9 +226,18 @@ function render() {
       <span class="nm">${esc(t.name)}</span>
       <span class="meta num"><span>Core ${f2(A.coreAvg)}</span><span>Local ${lw}-${ll}</span>${pw + pl ? `<span>Post ${pw}-${pl}</span>` : ""}${vs}</span></button>`;
   }).join("") : `<p class="muted">Teams you scout land here, so you can flip between sectionals opponents without reloading.</p>`;
-  $("#boardList").querySelectorAll(".tcard").forEach((b) => (b.onclick = () => { S.custom = null; S.mine = null; saveCfg({ oppKey: b.dataset.k }); }));
+  $("#boardList").querySelectorAll(".tcard").forEach((b) => (b.onclick = () => setOpponent(b.dataset.k)));
   renderReport();
 }
+
+// Picking "My team" clears line-ups built for the old team, and moves the report off your own team.
+function setMyTeam(key) {
+  S.mine = null; S.custom = null;
+  const patch = { myKey: key };
+  if (key && S.cfg.oppKey === key) patch.oppKey = (teamList().find((x) => x.key !== key) || {}).key || null;
+  saveCfg(patch);
+}
+function setOpponent(key) { S.mine = null; S.custom = null; saveCfg({ oppKey: key }); }
 
 const ODDS = new Map();
 function quickOdds(my, opp) {
@@ -249,7 +258,7 @@ function renderReport() {
   const A = analysis(t);
   const isMine = t.key === S.cfg.myKey;
   const [lw, ll] = matchRec(A, false), [pw, pl] = matchRec(A, true);
-  const tabs = [["overview", "Scouting report"], ["roster", "Roster & ratings"], ["patterns", "Lineup patterns"], ["matchup", "Matchup"], ["plan", "Game plan"]];
+  const tabs = [["overview", "Scouting report"], ["roster", "Roster & ratings"], ["matchup", "Matchup"], ["patterns", "Lineup patterns"], ["plan", "Game plan"]];
   el.innerHTML = `
     ${S.example ? `<div class="exbanner">Example data: two fictional teams so you can see the report. ${isAdmin() ? "Search for a real team above and these disappear." : "They'll be replaced once your admin scouts real teams."}</div>` : ""}
     <div class="hdr"><div style="min-width:0"><div class="eyebrow">${esc(t.flight || t.header || "")}</div><h2>${esc(t.name)}</h2>
@@ -261,7 +270,7 @@ function renderReport() {
     <div class="panel" id="panel"></div>`;
   el.querySelectorAll("[data-tab]").forEach((b) => (b.onclick = () => { S.tab = b.dataset.tab; renderReport(); }));
   const rb = $("#refreshBtn"); if (rb) rb.onclick = async () => { if (S.busy) return; S.busy = true; try { await scout({ name: t.name, s: t.s }, t.year, { asMine: isMine }); } catch (e) { progress(null); showMsg(explain(e), "err"); } finally { S.busy = false; } };
-  const mb = $("#mineBtn"); if (mb) mb.onclick = () => saveCfg({ myKey: t.key, oppKey: (teamList().find((x) => x.key !== t.key) || {}).key || null });
+  const mb = $("#mineBtn"); if (mb) mb.onclick = () => setMyTeam(t.key);
   const dbt = $("#delBtn"); if (dbt) dbt.onclick = () => confirmDelete(t, dbt);
   const P = $("#panel");
   if (S.tab === "overview") P.innerHTML = overview(t, A, lw, ll, pw, pl);
@@ -400,13 +409,25 @@ function patterns(t, A) {
 }
 
 // ---------- matchup ----------
+// "My team" and "Opponent" pickers shown at the top of the Matchup tab (handy on phones, where the team board is far above).
+function matchupPickers(opp) {
+  const ts = teamList();
+  const o = (sel, skip) => ts.filter((t) => t.key !== skip).map((t) => `<option value="${esc(t.key)}" ${t.key === sel ? "selected" : ""}>${esc(t.name)} (${esc(t.year)})</option>`).join("");
+  return `<div class="mupick">
+    <div class="field"><label class="eyebrow" for="muMy">My team</label><select id="muMy"><option value="">— choose your team —</option>${o(S.cfg.myKey, null)}</select></div>
+    <div class="field"><label class="eyebrow" for="muOpp">Opponent</label><select id="muOpp">${o(opp.key, S.cfg.myKey)}</select></div></div>`;
+}
+function wirePickers(P) {
+  const a = P.querySelector("#muMy"); if (a) a.onchange = () => setMyTeam(a.value || null);
+  const b = P.querySelector("#muOpp"); if (b) b.onchange = () => setOpponent(b.value);
+}
 function renderMatchup(P, opp, oA) {
   const my = S.teams[S.cfg.myKey];
   if (!my || my.key === opp.key) {
-    P.innerHTML = `<div class="empty"><h2>Pick your own team</h2><p class="muted" style="margin:0">Scout your team the same way, then choose it under <b>My team</b> on the left (or open it and press <b>This is my team</b>). The matchup then sets your best line-up against this opponent.</p></div>`; return;
+    P.innerHTML = matchupPickers(opp) + `<div class="empty"><h2>Pick your own team</h2><p class="muted" style="margin:0">Choose your team under <b>My team</b> above (scout it first if it isn't listed). The matchup then sets your best line-up against the opponent.</p></div>`; wirePickers(P); return;
   }
   const mA = analysis(my);
-  if (mA.slots.join() !== oA.slots.join()) { P.innerHTML = `<div class="notice">Your team plays ${mA.slots.join(", ")} and this team plays ${oA.slots.join(", ")}. Pick a team from the same league to compare.</div>`; return; }
+  if (mA.slots.join() !== oA.slots.join()) { P.innerHTML = matchupPickers(opp) + `<div class="notice">Your team plays ${mA.slots.join(", ")} and this team plays ${oA.slots.join(", ")}. Pick a team from the same league to compare.</div>`; wirePickers(P); return; }
   const sc = TR.scenarios(opp, oA);
   if (!S.custom) S.custom = JSON.parse(JSON.stringify(sc[0].lineup));
   const scenList = sc.concat([{ key: "custom", label: "My guess", lineup: S.custom, weight: 0 }]);
@@ -421,7 +442,7 @@ function renderMatchup(P, opp, oA) {
   const opNames = opp.roster.map((r) => r.name).sort((a, b) => (TR.ratingOf(opp, b) || 0) - (TR.ratingOf(opp, a) || 0));
   const editable = cur.key === "custom";
   const myAv = (S.cfg.avail || {})[my.key] || {};
-  P.innerHTML = `
+  P.innerHTML = matchupPickers(opp) + `
    <div class="tiles">
      <div class="tile"><span class="eyebrow">Win chance vs ${esc(cur.label.toLowerCase())}</span><span class="v">${pct(ev.team)}</span><span class="s num">Expected courts ${ev.exp.toFixed(1)} of ${oA.slots.length}</span></div>
      <div class="tile"><span class="eyebrow">Across their options</span><span class="v">${pct(weighted)}</span><span class="s">Most likely 60% · stacked 25% · loaded bottom 15%</span></div>
@@ -431,19 +452,20 @@ function renderMatchup(P, opp, oA) {
    <div class="sec"><div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;justify-content:space-between"><h3>Court by court</h3>
      <div style="display:flex;gap:6px;flex-wrap:wrap"><button class="btn small primary" id="optBtn">Optimize my line-up</button></div></div>
      <div class="legend"><span><i style="background:var(--us)"></i>${esc(my.name)}</span><span><i style="background:var(--them)"></i>${esc(opp.name)}</span></div>
-     <div class="tbl-wrap"><table class="t mu"><tr><th>Court</th><th>Your players</th><th></th><th style="text-align:center">Win</th><th>Their players</th></tr>
+     <div class="tbl-wrap"><table class="t mu"><tr class="hd"><th>Court</th><th>Your players</th><th></th><th style="text-align:center">Win</th><th>Their players</th></tr>
      ${oA.slots.map((s) => {
        const per = ev.per[s]; const n = s[0] === "S" ? 1 : 2; const mine = S.mine[s] || [], th = cur.lineup[s] || [];
        const mySel = Array.from({ length: n }, (_, i) => `<select data-my="${s}" data-i="${i}" aria-label="Your ${s} player ${i + 1}">${opt(my, myNames, mine[i], used)}</select>`).join("");
        const thSel = editable ? Array.from({ length: n }, (_, i) => `<select data-th="${s}" data-i="${i}" aria-label="Their ${s} player ${i + 1}">${opt(opp, opNames, th[i])}</select>`).join("") : `<div class="who">${th.length ? th.map(esc).join(" &amp; ") : '<span class="muted">Unknown</span>'}</div>`;
-       return `<tr><td class="court">${s}</td><td><div class="sel2">${mySel}</div><div class="muted num" style="font-size:11.5px;margin-top:3px">${per.a != null ? "strength " + f2(per.a) : ""}</div></td>
-        <td><div class="pbar" title="${pct(per.p)} for you"><i class="u" style="width:${Math.round(per.p * 100)}%"></i><i class="t" style="width:${100 - Math.round(per.p * 100)}%"></i></div></td>
+       return `<tr><td class="court">${s}</td><td class="side me" data-lab="You"><div class="sel2">${mySel}</div><div class="muted num" style="font-size:11.5px;margin-top:3px">${per.a != null ? "strength " + f2(per.a) : ""}</div></td>
+        <td class="barc"><div class="pbar" title="${pct(per.p)} for you"><i class="u" style="width:${Math.round(per.p * 100)}%"></i><i class="t" style="width:${100 - Math.round(per.p * 100)}%"></i></div></td>
         <td class="prob" style="color:${per.p >= 0.55 ? "var(--good)" : per.p <= 0.45 ? "var(--bad)" : "var(--ink)"}">${pct(per.p)}</td>
-        <td><div class="sel2">${thSel}</div><div class="muted num" style="font-size:11.5px;margin-top:3px">${per.b != null ? "strength " + f2(per.b) : ""}</div></td></tr>`;
+        <td class="side them" data-lab="Them"><div class="sel2">${thSel}</div><div class="muted num" style="font-size:11.5px;margin-top:3px">${per.b != null ? "strength " + f2(per.b) : ""}</div></td></tr>`;
      }).join("")}</table></div>
      <p class="muted" style="margin:0;font-size:12.5px;max-width:80ch">Win chance per court comes from the rating gap (0.10 ≈ 68%, 0.20 ≈ 82%). Doubles strength is the pair average, nudged by how the pair has done together; a player with no singles on record gives up a little at singles. The optimizer maximizes the chance of winning the team match, so it will sometimes concede one court to win the others.</p></div>
    <div class="sec"><h3>Who's available</h3><div class="avail">${my.roster.map((r) => `<label class="${myAv[r.name] === false ? "off" : ""}"><input type="checkbox" data-av="${esc(r.name)}" ${myAv[r.name] === false ? "" : "checked"}> ${esc(r.name)} <span class="muted num">${f2(TR.ratingOf(my, r.name))}</span></label>`).join("")}</div></div>
    <div class="sec"><h3>Strength ladder</h3><div class="legend"><span><i style="background:var(--us)"></i>${esc(my.name)}</span><span><i style="background:var(--them)"></i>${esc(opp.name)}</span></div><div class="chart" id="ladder"></div></div>`;
+  wirePickers(P);
   P.querySelectorAll("[data-sc]").forEach((b) => (b.onclick = () => { S.scen = b.dataset.sc; renderReport(); }));
   P.querySelectorAll("[data-my]").forEach((sel) => (sel.onchange = () => { const s = sel.dataset.my, i = +sel.dataset.i; const v = sel.value; Object.keys(S.mine).forEach((k) => (S.mine[k] = (S.mine[k] || []).map((x) => (x === v && !(k === s) ? "" : x)))); S.mine[s] = S.mine[s] || []; S.mine[s][i] = v; renderReport(); }));
   P.querySelectorAll("[data-th]").forEach((sel) => (sel.onchange = () => { const s = sel.dataset.th, i = +sel.dataset.i; S.custom[s] = S.custom[s] || []; S.custom[s][i] = sel.value; renderReport(); }));

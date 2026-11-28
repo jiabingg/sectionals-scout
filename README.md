@@ -3,8 +3,9 @@
 Opponent scouting for USTA Southern California league captains. It reads team rosters, scorecards and player pages from TennisRecord.com, then builds:
 
 - **Scouting report**: likely line-up, what stands out, biggest threats, courts to target
-- **Roster & ratings**, **Lineup patterns** (who plays where, partnerships, match log)
-- **Matchup**: your best line-up against theirs, with win chances by court
+- **Roster & ratings**
+- **Matchup**: your best line-up against theirs, with win chances by court (pick your team and the opponent right in the tab)
+- **Lineup patterns** (who plays where, partnerships, match log)
 - **Game plan** written by Claude (optional, needs your Anthropic API key)
 
 There are no accounts. Anyone with the link can read the reports, add player notes and plan line-ups. "My team" and availability are remembered in each person's own browser.

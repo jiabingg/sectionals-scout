@@ -128,6 +128,29 @@ textarea{width:100%;font:inherit;border:1px solid var(--line);border-radius:8px;
 .pbar{height:8px;border-radius:4px;overflow:hidden;display:flex;background:var(--sunk);min-width:90px}
 .pbar i{display:block;height:100%}
 .pbar i.u{background:var(--us)}.pbar i.t{background:var(--them)}
+.mupick{display:flex;gap:10px;flex-wrap:wrap}
+.mupick .field{flex:1 1 220px;min-width:0}
+.mupick select{width:100%}
+/* phones: each court becomes a card (court + win chance, bar, your players beside theirs) so nothing hides off-screen */
+@media (max-width:640px){
+  .tabs button{padding:9px 8px;font-size:15.5px}
+  .mu,.mu tbody{display:block}
+  .mu tr.hd{display:none}
+  .mu tr{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);grid-template-areas:"court prob" "bar bar" "me them";gap:6px 10px;padding:10px;border-bottom:1px solid var(--line)}
+  .mu tr:last-child{border-bottom:0}
+  table.t.mu td{display:block;padding:0;border:0;min-width:0}
+  .mu td.court{grid-area:court;width:auto;align-self:center}
+  .mu td.prob{grid-area:prob;text-align:right;min-width:0}
+  .mu td.barc{grid-area:bar}
+  .mu td.me{grid-area:me}.mu td.them{grid-area:them}
+  .mu td.side::before{content:attr(data-lab);display:block;font-size:11px;font-weight:600;letter-spacing:.04em;text-transform:uppercase;color:var(--ink3);margin-bottom:3px}
+  .mu td.them::before{color:var(--them)}.mu td.me::before{color:var(--us)}
+  .mu .sel2{min-width:0}
+  .pbar{min-width:0}
+  /* 16px stops iPhone Safari zooming the page when a picker opens */
+  select,input[type=text],input[type=password],textarea{font-size:16px}
+  .mu select{font-size:16px;padding:6px}
+}
 .scen{display:flex;gap:6px;flex-wrap:wrap}
 .scen button{border:1px solid var(--line);background:var(--surface);border-radius:999px;padding:5px 12px;font-size:13px}
 .scen button[aria-pressed=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
