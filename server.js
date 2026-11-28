@@ -1,5 +1,6 @@
 // Sectionals Scout web server. No accounts: anyone with the link can view reports.
 // If ADMIN_PASSWORD is set, scouting, removing teams and writing game plans need it.
+// ADMIN_PASSWORD may hold several passwords separated by commas; any one of them works.
 const path = require("path");
 const crypto = require("crypto");
 const express = require("express");
@@ -46,11 +47,19 @@ function createApp(options = {}) {
     next();
   });
 
-  const pw = Buffer.from(c.adminPassword || "");
+  // Compare SHA-256 digests so every check takes the same time whatever the password lengths.
+  const digest = (s) => crypto.createHash("sha256").update(String(s)).digest();
+  const pwList = (Array.isArray(c.adminPassword) ? c.adminPassword : String(c.adminPassword || "").split(","))
+    .map((p) => String(p).trim()).filter(Boolean).map(digest);
+  const pw = { length: pwList.length };
   const isAdmin = (req) => {
-    if (!pw.length) return true;
-    const got = Buffer.from(String(req.get("X-Admin-Key") || ""));
-    return got.length === pw.length && crypto.timingSafeEqual(got, pw);
+    if (!pwList.length) return true;
+    const key = String(req.get("X-Admin-Key") || "");
+    if (!key) return false;
+    const got = digest(key);
+    let ok = false;
+    for (const d of pwList) ok = crypto.timingSafeEqual(got, d) || ok; // check all, no early exit
+    return ok;
   };
   // slow down password guessing
   const fails = new Map();

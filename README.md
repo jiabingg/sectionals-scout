@@ -33,7 +33,7 @@ TennisRecord is slow: a search takes 20–30 seconds, and a full scout (team pag
 4. Variables:
    - `DATA_DIR=/data`
    - `RAILWAY_RUN_UID=0` (Railway volumes are owned by root)
-   - `ADMIN_PASSWORD=` something only you know
+   - `ADMIN_PASSWORD=` something only you know. To accept several passwords, separate them with commas (`first,second,third`); any one unlocks Admin. Case-sensitive; no commas inside a password.
    - `ANTHROPIC_API_KEY=` (optional, for game plans)
    - Leave `PORT` unset; Railway sets it.
 5. Service → Settings → Networking → **Generate Domain**. Share that link with your team.

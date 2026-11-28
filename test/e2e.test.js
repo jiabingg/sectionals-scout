@@ -99,6 +99,16 @@ test("no password: anyone can view and scout", async () => {
   } finally { stop(); tr.srv.close(); }
 });
 
+test("ADMIN_PASSWORD can list several passwords", async () => {
+  const tr = await mockTR();
+  const { call, stop } = await startApp(tr, "alpha-1, Bravo2 ,charlie3");
+  try {
+    for (const k of ["alpha-1", "Bravo2", "charlie3"]) assert.strictEqual((await call("/api/me", {}, k)).json.admin, true, k);
+    for (const k of ["bravo2", "alpha-1,Bravo2", "", "charlie"]) assert.strictEqual((await call("/api/me", {}, k)).json.admin, false, JSON.stringify(k));
+    assert.strictEqual((await call("/api/me")).json.passwordSet, true);
+  } finally { stop(); tr.srv.close(); }
+});
+
 test("with ADMIN_PASSWORD: viewing is open, scouting needs the password", async () => {
   const tr = await mockTR();
   const { call, wait, stop } = await startApp(tr, "ace-serve-42");
