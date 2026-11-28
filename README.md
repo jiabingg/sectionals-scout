@@ -8,6 +8,8 @@ Opponent scouting for USTA Southern California league captains. It reads team ro
 - **Lineup patterns** (who plays where, partnerships, match log)
 - **Game plan** written by Claude (optional, needs your Anthropic API key)
 
+**Refresh all teams** (admin, on any team's report) re-loads every scouted team from TennisRecord in one go, so new results show up everywhere. It runs on the server, a few minutes per team, and keeps going if you close the page. Unplayed matches ("0-0" on TennisRecord) are skipped, and a scorecard is only cached for good once every court has a result.
+
 There are no accounts. Anyone with the link can read the reports, add player notes and plan line-ups. "My team" and availability are remembered in each person's own browser.
 
 **Recommended:** set `ADMIN_PASSWORD`. Then only someone who enters it (the **Admin** button, top right) can search TennisRecord, scout or remove teams, and write game plans. Each device remembers the password until you click **Lock**. Without it, anyone with the link can do all of that.

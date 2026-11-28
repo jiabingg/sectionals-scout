@@ -8,8 +8,9 @@ const path = require("path");
 const F = require("./fixtures/pages");
 const L = F.league;
 
-function mockTR() {
+function mockTR(opts = {}) {
   const hits = [];
+  const st = { late: !!opts.late }; // late: match 9002 not played yet (0-0) and 9001's scores not entered yet
   const srv = http.createServer((req, res) => {
     const u = new URL(req.url, "http://x");
     hits.push(req.method + " " + u.pathname);
@@ -21,10 +22,16 @@ function mockTR() {
         const q = new URLSearchParams(body).get("teamname");
         return res.end(F.searchPage(q, L.search(q)));
       }
-      if (u.pathname === "/adult/teamprofile.aspx") return res.end(F.teamPage(L.team));
+      if (u.pathname === "/adult/teamprofile.aspx") {
+        if (!st.late) return res.end(F.teamPage(L.team));
+        const t = JSON.parse(JSON.stringify(L.team));
+        t.sections[0].matches[1].result = "0-0";
+        return res.end(F.teamPage(t));
+      }
       if (u.pathname === "/adult/matchresults.aspx") {
         const m = L.matches.find((x) => x.mid === u.searchParams.get("mid"));
-        return m ? res.end(F.matchPage({ header: "2026 Adult 18+ So California Test M 4.0", ...m })) : (res.statusCode = 404, res.end("nope"));
+        const blank = st.late && (m.mid === "9001" || m.mid === "9002");
+        return m ? res.end(F.matchPage({ header: "2026 Adult 18+ So California Test M 4.0", ...m, ...(blank ? { lines: [] } : {}) })) : (res.statusCode = 404, res.end("nope"));
       }
       if (u.pathname === "/adult/playerstats.aspx") {
         const p = L.stats[u.searchParams.get("playername")];
@@ -33,7 +40,7 @@ function mockTR() {
       res.statusCode = 404; res.end("not found");
     });
   });
-  return new Promise((r) => srv.listen(0, () => r({ srv, hits, base: `http://127.0.0.1:${srv.address().port}` })));
+  return new Promise((r) => srv.listen(0, () => r({ srv, hits, st, base: `http://127.0.0.1:${srv.address().port}` })));
 }
 
 async function startApp(tr, adminPassword) {
@@ -108,5 +115,28 @@ test("with ADMIN_PASSWORD: viewing is open, scouting needs the password", async 
     assert.strictEqual(job.status, "done", JSON.stringify(job.error));
     assert.strictEqual((await call("/api/state")).json.teams.length, 1);
     assert.strictEqual((await call("/api/notes/Avery%20Stone", { method: "PUT", body: { text: "x" } })).status, 200); // notes stay open
+  } finally { stop(); tr.srv.close(); }
+});
+
+test("refresh all: late scores show up, unplayed matches are skipped", async () => {
+  const tr = await mockTR({ late: true });
+  const { call, wait, stop } = await startApp(tr, "");
+  try {
+    let job = await wait((await call("/api/scout", { method: "POST", body: { name: L.OUR, year: "2026", deep: false } })).json);
+    assert.strictEqual(job.status, "done", JSON.stringify(job.error));
+    assert.strictEqual(job.result.scorecards, 1); // 9001 blank, 9002 unplayed (0-0), 9003 ok
+    const cardHits = () => tr.hits.filter((h) => h === "GET /adult/matchresults.aspx").length;
+    const before = cardHits();
+
+    tr.st.late = false; // scores are in now
+    job = await wait((await call("/api/refresh-all", { method: "POST", body: {} })).json);
+    assert.strictEqual(job.status, "done", JSON.stringify(job.error));
+    assert.deepStrictEqual([job.result.ok.length, job.result.failed.length, job.result.ok[0].scorecards], [1, 0, 3]);
+    assert.strictEqual(cardHits() - before, 2); // refetched 9001 (was blank) + fetched 9002; 9003 came from cache
+
+    const t = (await call("/api/state")).json.teams[0];
+    const core = fs.readFileSync(path.join(__dirname, "..", "public", "core.js"), "utf8");
+    const TR = new Function(core + "; return TR;")();
+    assert.strictEqual(TR.analyze(t).matches.length, 3);
   } finally { stop(); tr.srv.close(); }
 });

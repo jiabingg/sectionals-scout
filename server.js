@@ -6,7 +6,7 @@ const express = require("express");
 const cfg = require("./lib/config");
 const { open } = require("./lib/db");
 const { Fetcher } = require("./lib/fetcher");
-const { searchTeams, scoutTeam, Jobs } = require("./lib/scout");
+const { searchTeams, scoutTeam, refreshAll, Jobs } = require("./lib/scout");
 const { writePlan } = require("./lib/plan");
 
 function createApp(options = {}) {
@@ -106,6 +106,16 @@ function createApp(options = {}) {
       return { key: team.key, name: team.name, players: team.roster.length, scorecards: team.matches.length, deep: Object.keys(team.deep).length > 0 };
     });
     res.json(jobs.view(job));
+  });
+  // Refresh every saved team from TennisRecord in one background job (keeps running if the page is closed).
+  app.post("/api/refresh-all", adminOnly, (req, res) => {
+    const running = [...jobs.map.values()].find((j) => j.kind === "refresh-all" && j.status === "running");
+    if (running) return res.json(jobs.view(running));
+    if (busy()) return res.status(429).json({ error: "Other lookups are still running. Try again in a minute." });
+    const teams = Q.teams.all().map((r) => { try { const t = JSON.parse(r.json); return t.example ? null : { name: t.name, year: t.year, s: t.s || null, deep: !!(t.deep && Object.keys(t.deep).length) }; } catch (e) { return null; } }).filter(Boolean);
+    if (!teams.length) return res.status(400).json({ error: "No saved teams to refresh." });
+    const save = (team) => Q.putTeam.run(team.key, team.name, team.year, team.league || "", JSON.stringify(team), team.fetchedAt);
+    res.json(jobs.view(jobs.start("refresh-all", req.ip, (h) => refreshAll(fetcher, teams, save, h))));
   });
   app.get("/api/jobs/:id", (req, res) => {
     const j = jobs.get(req.params.id);

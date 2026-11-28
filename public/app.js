@@ -112,7 +112,8 @@ function openAdmin() {
 function setLive(t, title) { const el = $("#liveState"); el.textContent = t; el.title = title || ""; }
 async function saveCfg(patch) {
   Object.assign(S.cfg, patch);
-  if (!S.example) store.set("ss_cfg", JSON.stringify({ myKey: S.cfg.myKey, oppKey: S.cfg.oppKey, avail: S.cfg.avail || {} }));
+  if (S.cfg.oppKey && S.cfg.oppKey !== S.cfg.myKey) S.cfg.lastOppKey = S.cfg.oppKey; // remembered for the Matchup tab
+  if (!S.example) store.set("ss_cfg", JSON.stringify({ myKey: S.cfg.myKey, oppKey: S.cfg.oppKey, lastOppKey: S.cfg.lastOppKey || null, avail: S.cfg.avail || {} }));
   render();
 }
 
@@ -178,6 +179,22 @@ async function scout(hit, year, opts) {
 }
 
 
+// Re-scouts every saved team in one server job, then reloads the board.
+async function refreshAllTeams() {
+  if (S.busy) return;
+  S.busy = true;
+  try {
+    progress("Refreshing all teams from TennisRecord…", 0.01);
+    const r = await runJob("/api/refresh-all", {});
+    progress(null);
+    S.mine = null; S.custom = null;
+    await loadState();
+    const fails = r.failed.length ? ` Couldn't refresh: ${r.failed.map((f) => `<b>${esc(f.name)}</b> (${esc(f.error)})`).join(", ")}.` : "";
+    showMsg(`Refreshed ${r.ok.length} team${r.ok.length === 1 ? "" : "s"} from TennisRecord.${fails}`, r.failed.length ? "err" : "ok");
+  } catch (e) { progress(null); showMsg(explain(e), "err"); }
+  finally { S.busy = false; }
+}
+
 // ---------- example data (fictional) ----------
 function loadExample() {
   const mk = (name, base, names, seed) => {
@@ -207,8 +224,9 @@ function loadExample() {
 function teamList() { return Object.values(S.teams).sort((a, b) => (b.fetchedAt || 0) - (a.fetchedAt || 0)); }
 const AN = new Map();
 function analysis(t) { const sig = t.key + ":" + t.fetchedAt; if (!AN.has(sig)) AN.set(sig, TR.analyze(t)); return AN.get(sig); }
-function postRec(A) { let w = 0, l = 0; A.matches.filter((m) => m.post).forEach((m) => { m.w > m.l ? w++ : l++; }); return [w, l]; }
-function matchRec(A, post) { let w = 0, l = 0; A.matches.filter((m) => !!m.post === !!post).forEach((m) => { m.w > m.l ? w++ : l++; }); return [w, l]; }
+// Team-match W-L; a match with no decided courts yet doesn't count either way.
+function postRec(A) { return matchRec(A, true); }
+function matchRec(A, post) { let w = 0, l = 0; A.matches.filter((m) => !!m.post === !!post).forEach((m) => { if (m.w > m.l) w++; else if (m.l > m.w) l++; }); return [w, l]; }
 
 function render() {
   // my team select
@@ -233,11 +251,28 @@ function render() {
 // Picking "My team" clears line-ups built for the old team, and moves the report off your own team.
 function setMyTeam(key) {
   S.mine = null; S.custom = null;
+  S.cfg.myKey = key;
   const patch = { myKey: key };
-  if (key && S.cfg.oppKey === key) patch.oppKey = (teamList().find((x) => x.key !== key) || {}).key || null;
+  if (key && S.cfg.oppKey === key) patch.oppKey = (matchupOpponent() || {}).key || null;
   saveCfg(patch);
 }
-function setOpponent(key) { S.mine = null; S.custom = null; saveCfg({ oppKey: key }); }
+function setOpponent(key) {
+  S.mine = null; S.custom = null;
+  // Opening your own team's report from the board: the Matchup tab can't show you vs yourself, so show its report.
+  if (key && key === S.cfg.myKey && S.tab === "matchup") S.tab = "overview";
+  saveCfg({ oppKey: key });
+}
+// Best opponent for the Matchup tab when the open report is your own team:
+// the last opponent you looked at, else the newest team in your league, else any other team.
+function matchupOpponent() {
+  const my = S.teams[S.cfg.myKey];
+  const others = teamList().filter((x) => x.key !== S.cfg.myKey);
+  if (!others.length) return null;
+  const last = S.teams[S.cfg.lastOppKey];
+  if (last && last.key !== S.cfg.myKey) return last;
+  if (my) { const slots = analysis(my).slots.join(); const same = others.find((x) => analysis(x).slots.join() === slots && x.level === my.level); if (same) return same; }
+  return others[0];
+}
 
 const ODDS = new Map();
 function quickOdds(my, opp) {
@@ -254,6 +289,11 @@ function availNames(my) { const a = (S.cfg.avail || {})[my.key] || {}; return my
 function renderReport() {
   const el = $("#report");
   const t = S.teams[S.cfg.oppKey] || (teamList().find((x) => x.key !== S.cfg.myKey)) || teamList()[0];
+  // Matchup never pits your team against itself: swap in an opponent instead of showing an empty tab.
+  if (t && S.tab === "matchup" && t.key === S.cfg.myKey) {
+    const o = matchupOpponent();
+    if (o) { S.mine = null; S.custom = null; return saveCfg({ oppKey: o.key }); } // re-renders board + report with the opponent
+  }
   if (!t) { el.innerHTML = emptyState(); return; }
   const A = analysis(t);
   const isMine = t.key === S.cfg.myKey;
@@ -263,13 +303,13 @@ function renderReport() {
     ${S.example ? `<div class="exbanner">Example data: two fictional teams so you can see the report. ${isAdmin() ? "Search for a real team above and these disappear." : "They'll be replaced once your admin scouts real teams."}</div>` : ""}
     <div class="hdr"><div style="min-width:0"><div class="eyebrow">${esc(t.flight || t.header || "")}</div><h2>${esc(t.name)}</h2>
       <div class="legend" style="margin-top:6px"><span class="pill">${esc(t.league || "")} ${esc(t.gender || "")} ${esc(t.level || "")}</span><span class="pill num">${t.roster.length} players</span><span class="pill num">${A.nMatches} scorecards</span><span class="muted">Updated ${new Date(t.fetchedAt).toLocaleDateString()}</span></div></div>
-      <div class="acts">${!t.example && isAdmin() ? `<button class="btn small" id="refreshBtn">Refresh from TennisRecord</button>` : ""}
+      <div class="acts">${!t.example && isAdmin() ? `<button class="btn small" id="refreshBtn" title="Re-load every scouted team from TennisRecord. Takes a few minutes per team; it keeps running if you close the page.">Refresh all teams</button>` : ""}
         ${isMine ? "" : `<button class="btn small" id="mineBtn">This is my team</button>`}
         ${!t.example && isAdmin() ? `<button class="btn small" id="delBtn">Remove</button>` : ""}</div></div>
     <div class="tabs" role="tablist">${tabs.map(([k, l]) => `<button role="tab" aria-selected="${S.tab === k}" data-tab="${k}">${l}</button>`).join("")}</div>
     <div class="panel" id="panel"></div>`;
   el.querySelectorAll("[data-tab]").forEach((b) => (b.onclick = () => { S.tab = b.dataset.tab; renderReport(); }));
-  const rb = $("#refreshBtn"); if (rb) rb.onclick = async () => { if (S.busy) return; S.busy = true; try { await scout({ name: t.name, s: t.s }, t.year, { asMine: isMine }); } catch (e) { progress(null); showMsg(explain(e), "err"); } finally { S.busy = false; } };
+  const rb = $("#refreshBtn"); if (rb) rb.onclick = refreshAllTeams;
   const mb = $("#mineBtn"); if (mb) mb.onclick = () => setMyTeam(t.key);
   const dbt = $("#delBtn"); if (dbt) dbt.onclick = () => confirmDelete(t, dbt);
   const P = $("#panel");
@@ -430,7 +470,7 @@ function renderMatchup(P, opp, oA) {
   if (mA.slots.join() !== oA.slots.join()) { P.innerHTML = matchupPickers(opp) + `<div class="notice">Your team plays ${mA.slots.join(", ")} and this team plays ${oA.slots.join(", ")}. Pick a team from the same league to compare.</div>`; wirePickers(P); return; }
   const sc = TR.scenarios(opp, oA);
   if (!S.custom) S.custom = JSON.parse(JSON.stringify(sc[0].lineup));
-  const scenList = sc.concat([{ key: "custom", label: "My guess", lineup: S.custom, weight: 0 }]);
+  const scenList = [{ key: "custom", label: "Manual Lineup", lineup: S.custom, weight: 0 }].concat(sc);
   const cur = scenList.find((s) => s.key === S.scen) || scenList[0];
   const avail = availNames(my);
   if (!S.mine) { const o = TR.optimize(my, mA, avail, opp, oA, sc); S.mine = o ? o.lineup : {}; }
