@@ -13,6 +13,15 @@ test("search results", () => {
   assert.strictEqual(r.teams[0].level, "4.0");
 });
 
+test("search keeps same-name teams apart by their s= tag", () => {
+  const two = [
+    { name: "CV-LLW-Palm Desert Tennis Club/Young", year: "2026", type: "Tri-Level 18+", gender: "F", level: "4.0" },
+    { name: "CV-LLW-Palm Desert Tennis Club/Young", year: "2026", type: "Tri-Level 18+", gender: "F", level: "4.5", s: "2" },
+  ];
+  const r = P.parseSearch(F.searchPage("CV-LLW", two));
+  assert.deepStrictEqual(r.teams.map((t) => [t.level, t.s]), [["4.0", null], ["4.5", "2"]]);
+});
+
 test("search with no matches still parses; unexpected page throws", () => {
   assert.strictEqual(P.parseSearch(F.searchPage("zzz", [])).count, 0);
   assert.throws(() => P.parseSearch("<html><body>Server busy</body></html>"));

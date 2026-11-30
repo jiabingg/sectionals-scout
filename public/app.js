@@ -221,6 +221,8 @@ function loadExample() {
 }
 
 // ---------- render ----------
+// "Name (4.0, 2026)": the level tells same-name teams apart (e.g. a captain's two Tri-Level teams).
+function teamLabel(t) { return `${t.name} (${t.level ? t.level + ", " : ""}${t.year})`; }
 function teamList() { return Object.values(S.teams).sort((a, b) => (b.fetchedAt || 0) - (a.fetchedAt || 0)); }
 const AN = new Map();
 function analysis(t) { const sig = t.key + ":" + t.fetchedAt; if (!AN.has(sig)) AN.set(sig, TR.analyze(t)); return AN.get(sig); }
@@ -231,7 +233,7 @@ function matchRec(A, post) { let w = 0, l = 0; A.matches.filter((m) => !!m.post 
 function render() {
   // my team select
   const ts = teamList();
-  $("#mySel").innerHTML = `<option value="">— choose your team —</option>` + ts.map((t) => `<option value="${esc(t.key)}" ${S.cfg.myKey === t.key ? "selected" : ""}>${esc(t.name)} (${esc(t.year)})</option>`).join("");
+  $("#mySel").innerHTML = `<option value="">— choose your team —</option>` + ts.map((t) => `<option value="${esc(t.key)}" ${S.cfg.myKey === t.key ? "selected" : ""}>${esc(teamLabel(t))}</option>`).join("");
   $("#mySel").onchange = (e) => setMyTeam(e.target.value || null);
   // board
   const my = S.teams[S.cfg.myKey];
@@ -452,7 +454,7 @@ function patterns(t, A) {
 // "My team" and "Opponent" pickers shown at the top of the Matchup tab (handy on phones, where the team board is far above).
 function matchupPickers(opp) {
   const ts = teamList();
-  const o = (sel, skip) => ts.filter((t) => t.key !== skip).map((t) => `<option value="${esc(t.key)}" ${t.key === sel ? "selected" : ""}>${esc(t.name)} (${esc(t.year)})</option>`).join("");
+  const o = (sel, skip) => ts.filter((t) => t.key !== skip).map((t) => `<option value="${esc(t.key)}" ${t.key === sel ? "selected" : ""}>${esc(teamLabel(t))}</option>`).join("");
   return `<div class="mupick">
     <div class="field"><label class="eyebrow" for="muMy">My team</label><select id="muMy"><option value="">— choose your team —</option>${o(S.cfg.myKey, null)}</select></div>
     <div class="field"><label class="eyebrow" for="muOpp">Opponent</label><select id="muOpp">${o(opp.key, S.cfg.myKey)}</select></div></div>`;

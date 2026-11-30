@@ -150,3 +150,15 @@ test("refresh all: late scores show up, unplayed matches are skipped", async () 
     assert.strictEqual(TR.analyze(t).matches.length, 3);
   } finally { stop(); tr.srv.close(); }
 });
+
+test("same-name teams (s=2) are saved separately", async () => {
+  const tr = await mockTR();
+  const { call, wait, stop } = await startApp(tr, "");
+  try {
+    const a = await wait((await call("/api/scout", { method: "POST", body: { name: L.OUR, year: "2026", deep: false } })).json);
+    const b = await wait((await call("/api/scout", { method: "POST", body: { name: L.OUR, year: "2026", s: "2", deep: false } })).json);
+    assert.notStrictEqual(a.result.key, b.result.key);
+    const teams = (await call("/api/state")).json.teams;
+    assert.deepStrictEqual(teams.map((t) => t.s).sort(), [null, "2"].sort());
+  } finally { stop(); tr.srv.close(); }
+});
