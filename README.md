@@ -10,6 +10,12 @@ Opponent scouting for USTA Southern California league captains. It reads team ro
 
 **Refresh all teams** (admin, on any team's report) re-loads every scouted team from TennisRecord in one go, so new results show up everywhere. It runs on the server, a few minutes per team, and keeps going if you close the page. Unplayed matches ("0-0" on TennisRecord) are skipped, and a scorecard is only cached for good once every court has a result.
 
+**Team nicknames** (admin): on a team's report, **Add nickname** gives it a short name that everyone sees in place of the TennisRecord name (the real name still shows underneath). Refreshing keeps it; clear the box to remove it.
+
+**Organizing the board**: once you have a few teams, the left column gets a **Find** box and a **Group by** menu (League & level, Category, Season, or None). Groups fold up when you click their heading; each browser remembers the grouping and which groups are folded. The team dropdowns follow the same grouping.
+
+**Team categories** (admin): file teams under your own categories, like "Sectionals 2026" or "Local flight". Click **Organize** on the board, tick teams (or **Select** a whole group), type a category and click **Move to category**. To file one team, open its report and click **Set category**. Everyone sees the categories; refreshing keeps them. Once any team has a category, the board groups by category unless someone picks another grouping.
+
 There are no accounts. Anyone with the link can read the reports, add player notes and plan line-ups. "My team" and availability are remembered in each person's own browser.
 
 **Recommended:** set `ADMIN_PASSWORD`. Then only someone who enters it (the **Admin** button, top right) can search TennisRecord, scout or remove teams, and write game plans. Each device remembers the password until you click **Lock**. Without it, anyone with the link can do all of that.

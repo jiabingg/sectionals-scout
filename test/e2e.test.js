@@ -162,3 +162,39 @@ test("same-name teams (s=2) are saved separately", async () => {
     assert.deepStrictEqual(teams.map((t) => t.s).sort(), [null, "2"].sort());
   } finally { stop(); tr.srv.close(); }
 });
+
+test("team nicknames: admin sets them, everyone sees them, refresh keeps them", async () => {
+  const tr = await mockTR();
+  const { call, wait, stop } = await startApp(tr, "pw1");
+  try {
+    const job = await wait((await call("/api/scout", { method: "POST", body: { name: L.OUR, year: "2026", deep: false } }, "pw1")).json);
+    const key = job.result.key, url = "/api/teams/" + encodeURIComponent(key) + "/nickname";
+    assert.strictEqual((await call(url, { method: "PUT", body: { nick: "Nope" } })).status, 403);
+    assert.strictEqual((await call(url, { method: "PUT", body: { nick: "  Valley   Aces  " } }, "pw1")).status, 200);
+    assert.strictEqual((await call("/api/state")).json.nicknames[key], "Valley Aces");
+    await wait((await call("/api/scout", { method: "POST", body: { name: L.OUR, year: "2026", deep: false } }, "pw1")).json);
+    assert.strictEqual((await call("/api/state")).json.nicknames[key], "Valley Aces");
+    await call(url, { method: "PUT", body: { nick: "" } }, "pw1");
+    assert.strictEqual((await call("/api/state")).json.nicknames[key], undefined);
+  } finally { stop(); tr.srv.close(); }
+});
+
+test("team categories: admin files teams in bulk, everyone sees them, refresh keeps them, remove clears", async () => {
+  const tr = await mockTR();
+  const { call, wait, stop } = await startApp(tr, "pw1");
+  try {
+    const job = await wait((await call("/api/scout", { method: "POST", body: { name: L.OUR, year: "2026", deep: false } }, "pw1")).json);
+    const key = job.result.key;
+    assert.strictEqual((await call("/api/categories", { method: "PUT", body: { keys: [key], cat: "Nope" } })).status, 403);
+    assert.strictEqual((await call("/api/categories", { method: "PUT", body: { keys: [], cat: "X" } }, "pw1")).status, 400);
+    const r = await call("/api/categories", { method: "PUT", body: { keys: [key, "other-key"], cat: "  Sectionals   2026 " } }, "pw1");
+    assert.deepStrictEqual([r.status, r.json.cat, r.json.n], [200, "Sectionals 2026", 2]);
+    assert.strictEqual((await call("/api/state")).json.categories[key], "Sectionals 2026");
+    await wait((await call("/api/scout", { method: "POST", body: { name: L.OUR, year: "2026", deep: false } }, "pw1")).json);
+    assert.strictEqual((await call("/api/state")).json.categories[key], "Sectionals 2026");
+    await call("/api/categories", { method: "PUT", body: { keys: ["other-key"], cat: "" } }, "pw1");
+    assert.strictEqual((await call("/api/state")).json.categories["other-key"], undefined);
+    await call("/api/teams/" + encodeURIComponent(key), { method: "DELETE" }, "pw1");
+    assert.deepStrictEqual((await call("/api/state")).json.categories, {});
+  } finally { stop(); tr.srv.close(); }
+});

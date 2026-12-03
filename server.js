@@ -24,6 +24,12 @@ function createApp(options = {}) {
     putTeam: db.prepare("INSERT INTO teams (key, name, year, league, json, updated_at) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(key) DO UPDATE SET name = excluded.name, year = excluded.year, league = excluded.league, json = excluded.json, updated_at = excluded.updated_at"),
     delTeam: db.prepare("DELETE FROM teams WHERE key = ?"),
     delPlan: db.prepare("DELETE FROM plans WHERE team_key = ?"),
+    nicks: db.prepare("SELECT team_key, nick FROM nicknames"),
+    putNick: db.prepare("INSERT INTO nicknames (team_key, nick, updated_at) VALUES (?, ?, ?) ON CONFLICT(team_key) DO UPDATE SET nick = excluded.nick, updated_at = excluded.updated_at"),
+    delNick: db.prepare("DELETE FROM nicknames WHERE team_key = ?"),
+    cats: db.prepare("SELECT team_key, cat FROM categories"),
+    putCat: db.prepare("INSERT INTO categories (team_key, cat, updated_at) VALUES (?, ?, ?) ON CONFLICT(team_key) DO UPDATE SET cat = excluded.cat, updated_at = excluded.updated_at"),
+    delCat: db.prepare("DELETE FROM categories WHERE team_key = ?"),
     notes: db.prepare("SELECT player, text, updated_at FROM notes"),
     putNote: db.prepare("INSERT INTO notes (player, text, updated_at) VALUES (?, ?, ?) ON CONFLICT(player) DO UPDATE SET text = excluded.text, updated_at = excluded.updated_at"),
     delNote: db.prepare("DELETE FROM notes WHERE player = ?"),
@@ -82,7 +88,9 @@ function createApp(options = {}) {
     const teams = Q.teams.all().map((r) => { try { const t = JSON.parse(r.json); t.key = r.key; return t; } catch (e) { return null; } }).filter(Boolean);
     const notes = Object.fromEntries(Q.notes.all().map((n) => [n.player, { player: n.player, text: n.text, updatedAt: n.updated_at }]));
     const plans = Object.fromEntries(Q.plans.all().map((p) => [p.team_key, { text: p.text, myName: p.my_name, at: p.at }]));
-    res.json({ teams, notes, plans });
+    const nicknames = Object.fromEntries(Q.nicks.all().map((n) => [n.team_key, n.nick]));
+    const categories = Object.fromEntries(Q.cats.all().map((n) => [n.team_key, n.cat]));
+    res.json({ teams, notes, plans, nicknames, categories });
   });
   app.put("/api/notes/:player", (req, res) => {
     const player = String(req.params.player).slice(0, 120);
@@ -92,7 +100,27 @@ function createApp(options = {}) {
   });
 
   // ---------- admin ----------
-  app.delete("/api/teams/:key", adminOnly, (req, res) => { Q.delTeam.run(req.params.key); Q.delPlan.run(req.params.key); res.json({ ok: true }); });
+  app.delete("/api/teams/:key", adminOnly, (req, res) => { Q.delTeam.run(req.params.key); Q.delPlan.run(req.params.key); Q.delNick.run(req.params.key); Q.delCat.run(req.params.key); res.json({ ok: true }); });
+  // Team nickname: shown instead of the TennisRecord name everywhere. Kept apart from the team data so refreshes keep it.
+  app.put("/api/teams/:key/nickname", adminOnly, (req, res) => {
+    const key = String(req.params.key).slice(0, 200);
+    const nick = String((req.body && req.body.nick) || "").replace(/\s+/g, " ").trim().slice(0, 40);
+    if (nick) Q.putNick.run(key, nick, Date.now()); else Q.delNick.run(key);
+    res.json({ ok: true, nick });
+  });
+
+  // Team categories (e.g. "Sectionals", "Local flight"): one or many teams at once; blank removes. Kept apart from team data so refreshes keep them.
+  app.put("/api/categories", adminOnly, (req, res) => {
+    const b = req.body || {};
+    const keys = (Array.isArray(b.keys) ? b.keys : []).map((k) => String(k).slice(0, 200)).filter(Boolean).slice(0, 500);
+    if (!keys.length) return res.status(400).json({ error: "Pick at least one team." });
+    const cat = String(b.cat || "").replace(/\s+/g, " ").trim().slice(0, 40);
+    const now = Date.now();
+    db.exec("BEGIN");
+    try { keys.forEach((k) => (cat ? Q.putCat.run(k, cat, now) : Q.delCat.run(k))); db.exec("COMMIT"); }
+    catch (e) { db.exec("ROLLBACK"); throw e; }
+    res.json({ ok: true, cat, n: keys.length });
+  });
 
   const busy = () => [...jobs.map.values()].filter((j) => j.status === "running").length >= 3;
   app.post("/api/search", adminOnly, (req, res) => {

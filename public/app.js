@@ -80,6 +80,8 @@ async function loadState() {
   (st.teams || []).forEach((t) => (teams[t.key] = t));
   S.notes = {}; Object.entries(st.notes || {}).forEach(([player, n]) => (S.notes[slug(player)] = n));
   S.plans = st.plans || {};
+  const nicks = st.nicknames || {}, cats = st.categories || {};
+  (st.teams || []).forEach((t) => { if (nicks[t.key]) t.nick = nicks[t.key]; if (cats[t.key]) t.cat = cats[t.key]; });
   if (Object.keys(teams).length) {
     S.example = false; S.teams = teams;
     let saved = {};
@@ -195,6 +197,33 @@ async function refreshAllTeams() {
   finally { S.busy = false; }
 }
 
+// Inline nickname editor in the report header.
+function wireNickname(t) {
+  const btn = $("#nickBtn"), form = $("#nickForm"), inp = $("#nickInput");
+  if (!btn || !form) return;
+  btn.onclick = () => { form.hidden = false; btn.hidden = true; inp.focus(); inp.select(); };
+  $("#nickCancel").onclick = () => { form.hidden = true; btn.hidden = false; inp.value = t.nick || ""; };
+  form.onsubmit = async (ev) => {
+    ev.preventDefault();
+    const nick = inp.value.replace(/\s+/g, " ").trim().slice(0, 40);
+    if (!t.example) {
+      try { await api("/api/teams/" + encodeURIComponent(t.key) + "/nickname", { method: "PUT", body: { nick } }); }
+      catch (e) { showMsg(explain(e), "err"); return; }
+    }
+    if (nick) t.nick = nick; else delete t.nick;
+    render();
+  };
+}
+
+// Inline category editor in the report header (the board's Organize button does many teams at once).
+function wireCategory(t) {
+  const btn = $("#catBtn"), form = $("#catForm"), inp = $("#catInput");
+  if (!btn || !form) return;
+  btn.onclick = () => { form.hidden = false; btn.hidden = true; inp.focus(); inp.select(); };
+  $("#catCancel").onclick = () => { form.hidden = true; btn.hidden = false; inp.value = t.cat || ""; };
+  form.onsubmit = async (ev) => { ev.preventDefault(); if (await setCategory([t.key], inp.value)) render(); };
+}
+
 // ---------- example data (fictional) ----------
 function loadExample() {
   const mk = (name, base, names, seed) => {
@@ -222,7 +251,9 @@ function loadExample() {
 
 // ---------- render ----------
 // "Name (4.0, 2026)": the level tells same-name teams apart (e.g. a captain's two Tri-Level teams).
-function teamLabel(t) { return `${t.name} (${t.level ? t.level + ", " : ""}${t.year})`; }
+function teamLabel(t) { return `${dn(t)} (${t.level ? t.level + ", " : ""}${t.year})`; }
+// Display name: the team's nickname if it has one, else its TennisRecord name.
+function dn(t) { return (t && (t.nick || t.name)) || ""; }
 function teamList() { return Object.values(S.teams).sort((a, b) => (b.fetchedAt || 0) - (a.fetchedAt || 0)); }
 const AN = new Map();
 function analysis(t) { const sig = t.key + ":" + t.fetchedAt; if (!AN.has(sig)) AN.set(sig, TR.analyze(t)); return AN.get(sig); }
@@ -232,23 +263,138 @@ function matchRec(A, post) { let w = 0, l = 0; A.matches.filter((m) => !!m.post 
 
 function render() {
   // my team select
-  const ts = teamList();
-  $("#mySel").innerHTML = `<option value="">— choose your team —</option>` + ts.map((t) => `<option value="${esc(t.key)}" ${S.cfg.myKey === t.key ? "selected" : ""}>${esc(teamLabel(t))}</option>`).join("");
+  $("#mySel").innerHTML = `<option value="">— choose your team —</option>` + teamOptions(teamList(), S.cfg.myKey);
   $("#mySel").onchange = (e) => setMyTeam(e.target.value || null);
-  // board
-  const my = S.teams[S.cfg.myKey];
-  $("#boardList").innerHTML = ts.length ? ts.map((t) => {
-    const A = analysis(t); const [lw, ll] = matchRec(A, false); const [pw, pl] = matchRec(A, true);
-    let vs = "";
-    if (my && t.key !== my.key && TR.slotsOf(A.fmt).length === analysis(my).slots.length) { const p = quickOdds(my, t); if (p != null) vs = `<span class="pill num" title="Projected team-match win chance with your best available lineup">You ${pct(p)}</span>`; }
-    return `<button class="tcard ${S.cfg.oppKey === t.key ? "sel" : ""}" data-k="${esc(t.key)}">
-      <span class="meta">${t.key === S.cfg.myKey ? '<span class="tag mine">Mine</span>' : ""}${t.example ? '<span class="tag ex">Example</span>' : ""}<span>${esc(t.league || "")} ${esc(t.gender || "")} ${esc(t.level || "")} · ${esc(t.year)}</span></span>
-      <span class="nm">${esc(t.name)}</span>
-      <span class="meta num"><span>Core ${f2(A.coreAvg)}</span><span>Local ${lw}-${ll}</span>${pw + pl ? `<span>Post ${pw}-${pl}</span>` : ""}${vs}</span></button>`;
-  }).join("") : `<p class="muted">Teams you scout land here, so you can flip between sectionals opponents without reloading.</p>`;
-  $("#boardList").querySelectorAll(".tcard").forEach((b) => (b.onclick = () => setOpponent(b.dataset.k)));
+  renderBoard();
   renderReport();
 }
+
+// ---------- board: find, group, organize into categories ----------
+// Group-by choice and collapsed groups are remembered per browser; categories themselves are shared (server).
+const B = (() => { let s = {}; try { s = JSON.parse(store.get("ss_board") || "{}") || {}; } catch (e) {} return { group: s.group || null, closed: s.closed || {}, find: "", org: false, picked: new Set() }; })();
+function saveBoard() { store.set("ss_board", JSON.stringify({ group: B.group, closed: B.closed })); }
+// Default: by category once any team has one, else by league & level.
+function groupMode() { return B.group || (teamList().some((t) => t.cat) ? "cat" : "league"); }
+// "Adult 18+ · Women 4.0" (mixed leagues skip the gender).
+function leagueLabel(t) {
+  const g = /mixed/i.test(t.league || "") ? "" : ({ F: "Women", M: "Men" }[t.gender] || t.gender || "");
+  return [t.league, [g, t.level].filter(Boolean).join(" ")].filter(Boolean).join(" · ");
+}
+function groupOf(t, mode) {
+  if (mode === "cat") return t.cat || "";
+  if (mode === "year") return String(t.year || "");
+  if (mode === "league") return leagueLabel(t);
+  return "";
+}
+const NONE_LABEL = { cat: "Uncategorized", year: "Unknown season", league: "Other" };
+// Groups in display order: [{ label, key, teams }]. Blank group last; seasons newest first; the rest A→Z (4.0 before 4.5).
+function groupTeams(list, mode) {
+  if (mode === "none") return [{ key: "", label: "", teams: list }];
+  const m = new Map();
+  list.forEach((t) => { const k = groupOf(t, mode); if (!m.has(k)) m.set(k, []); m.get(k).push(t); });
+  const keys = [...m.keys()].sort((a, b) => (!a) - (!b) || (mode === "year" ? b.localeCompare(a) : a.localeCompare(b, undefined, { numeric: true, sensitivity: "base" })));
+  return keys.map((k) => ({ key: k, label: k || NONE_LABEL[mode], teams: m.get(k) }));
+}
+// <option>s for team dropdowns, in <optgroup>s that follow the board's grouping.
+function teamOptions(list, sel) {
+  const opt = (t) => `<option value="${esc(t.key)}" ${t.key === sel ? "selected" : ""}>${esc(teamLabel(t))}</option>`;
+  const mode = groupMode(), groups = groupTeams(list, mode);
+  if (mode === "none" || groups.length < 2) return list.map(opt).join("");
+  return groups.map((g) => `<optgroup label="${esc(g.label)}">${g.teams.map(opt).join("")}</optgroup>`).join("");
+}
+function findMatch(t, q) {
+  if (!q) return true;
+  const hay = [dn(t), t.name, t.cat, leagueLabel(t), t.flight, t.year].join(" ").toLowerCase();
+  return q.toLowerCase().split(/\s+/).filter(Boolean).every((w) => hay.includes(w));
+}
+function categories() { return [...new Set(teamList().map((t) => t.cat).filter(Boolean))].sort((a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: "base" })); }
+
+function teamCard(t, my) {
+  const A = analysis(t); const [lw, ll] = matchRec(A, false); const [pw, pl] = matchRec(A, true);
+  let vs = "";
+  if (!B.org && my && t.key !== my.key && TR.slotsOf(A.fmt).length === analysis(my).slots.length) { const p = quickOdds(my, t); if (p != null) vs = `<span class="pill num" title="Projected team-match win chance with your best available lineup">You ${pct(p)}</span>`; }
+  const mode = groupMode();
+  const body = `<span class="meta">${t.key === S.cfg.myKey ? '<span class="tag mine">Mine</span>' : ""}${t.example ? '<span class="tag ex">Example</span>' : ""}${t.cat && mode !== "cat" ? `<span class="tag cat">${esc(t.cat)}</span>` : ""}<span>${esc(t.league || "")} ${esc(t.gender || "")} ${esc(t.level || "")} · ${esc(t.year)}</span></span>
+      <span class="nm">${esc(dn(t))}${t.nick ? `<span class="realnm">${esc(t.name)}</span>` : ""}</span>
+      <span class="meta num"><span>Core ${f2(A.coreAvg)}</span><span>Local ${lw}-${ll}</span>${pw + pl ? `<span>Post ${pw}-${pl}</span>` : ""}${vs}</span>`;
+  if (B.org) { const on = B.picked.has(t.key); return `<label class="tcard org ${on ? "picked" : ""}"><input type="checkbox" class="tick" data-k="${esc(t.key)}" ${on ? "checked" : ""}><span class="tbody">${body}</span></label>`; }
+  return `<button class="tcard ${S.cfg.oppKey === t.key ? "sel" : ""}" data-k="${esc(t.key)}">${body}</button>`;
+}
+
+function renderBoard() {
+  const all = teamList(), my = S.teams[S.cfg.myKey], mode = groupMode();
+  B.picked.forEach((k) => { if (!S.teams[k]) B.picked.delete(k); });
+  if (B.org && (!isAdmin() || S.example)) B.org = false;
+  $("#groupSel").value = mode;
+  $("#boardTools").hidden = all.length < 2;
+  const ob = $("#orgBtn"); ob.hidden = !isAdmin() || S.example || !all.length; ob.textContent = B.org ? "Done organizing" : "Organize";
+  $("#orgBar").hidden = !B.org;
+  $("#orgN").textContent = `${B.picked.size} selected`;
+  $("#catList").innerHTML = categories().map((c) => `<option value="${esc(c)}">`).join("");
+  const list = all.filter((t) => findMatch(t, B.find));
+  $("#boardCount").textContent = !all.length ? "" : B.find ? `${list.length} of ${all.length} teams` : `${all.length} team${all.length === 1 ? "" : "s"}`;
+  const el = $("#boardList");
+  if (!all.length) { el.innerHTML = `<p class="muted">Teams you scout land here, so you can flip between sectionals opponents without reloading.</p>`; return; }
+  if (!list.length) { el.innerHTML = `<p class="muted">No scouted team matches “${esc(B.find)}”.</p>`; return; }
+  const groups = groupTeams(list, mode);
+  if (mode === "none") el.innerHTML = list.map((t) => teamCard(t, my)).join("");
+  else el.innerHTML = groups.map((g) => {
+    const ck = mode + "|" + g.key;
+    const open = B.find || !B.closed[ck]; // searching opens every group with a match
+    const hasSel = g.teams.some((t) => t.key === S.cfg.oppKey);
+    return `<details class="grp" data-ck="${esc(ck)}" ${open ? "open" : ""}><summary><span class="gn">${esc(g.label)}</span>${!open && hasSel ? '<span class="tag cat" title="The open report is in this group">open</span>' : ""}${B.org ? `<button type="button" class="gsel" data-g="${esc(g.key)}">Select</button>` : ""}<span class="cnt">${g.teams.length}</span></summary><div class="grpbody">${g.teams.map((t) => teamCard(t, my)).join("")}</div></details>`;
+  }).join("");
+  el.querySelectorAll("button.tcard").forEach((b) => (b.onclick = () => setOpponent(b.dataset.k)));
+  el.querySelectorAll("input.tick").forEach((c) => (c.onchange = () => { if (c.checked) B.picked.add(c.dataset.k); else B.picked.delete(c.dataset.k); renderBoard(); }));
+  el.querySelectorAll("button.gsel").forEach((b) => (b.onclick = (ev) => {
+    ev.preventDefault(); ev.stopPropagation();
+    const g = groups.find((x) => x.key === b.dataset.g); if (!g) return;
+    const allOn = g.teams.every((t) => B.picked.has(t.key));
+    g.teams.forEach((t) => (allOn ? B.picked.delete(t.key) : B.picked.add(t.key)));
+    renderBoard();
+  }));
+  el.querySelectorAll("details.grp").forEach((d) => d.addEventListener("toggle", () => {
+    if (B.find) return; // don't remember groups opened by a search
+    const ck = d.dataset.ck;
+    if (d.open === !B.closed[ck]) return;
+    if (d.open) delete B.closed[ck]; else B.closed[ck] = 1;
+    saveBoard();
+  }));
+}
+
+// Saves a category for some teams (blank = remove), shared with everyone.
+async function setCategory(keys, cat) {
+  cat = String(cat || "").replace(/\s+/g, " ").trim().slice(0, 40);
+  if (!keys.length) return false;
+  if (!S.example) {
+    try { await api("/api/categories", { method: "PUT", body: { keys, cat } }); }
+    catch (e) { showMsg(explain(e), "err"); return false; }
+  }
+  keys.forEach((k) => { const t = S.teams[k]; if (t) { if (cat) t.cat = cat; else delete t.cat; } });
+  return true;
+}
+
+(function wireBoard() {
+  const find = $("#boardFind");
+  find.addEventListener("input", () => { B.find = find.value.trim(); renderBoard(); });
+  find.addEventListener("keydown", (e) => { if (e.key === "Escape") { find.value = ""; B.find = ""; renderBoard(); } });
+  $("#groupSel").onchange = (e) => { B.group = e.target.value; saveBoard(); render(); };
+  $("#orgBtn").onclick = () => { B.org = !B.org; if (!B.org) B.picked.clear(); renderBoard(); if (B.org) $("#orgCat").focus(); };
+  $("#orgDone").onclick = () => { B.org = false; B.picked.clear(); renderBoard(); };
+  $("#orgAll").onclick = () => { teamList().filter((t) => findMatch(t, B.find)).forEach((t) => B.picked.add(t.key)); renderBoard(); };
+  $("#orgNone").onclick = () => { B.picked.clear(); renderBoard(); };
+  const apply = async (cat) => {
+    const keys = [...B.picked];
+    if (!keys.length) { showMsg("Tick the teams to move first."); return; }
+    if (!(await setCategory(keys, cat))) return;
+    const n = `${keys.length} team${keys.length === 1 ? "" : "s"}`;
+    showMsg(cat ? `Moved ${n} to <b>${esc(cat.replace(/\s+/g, " ").trim())}</b>.${groupMode() !== "cat" ? " Set <b>Group by</b> to Category to see them together." : ""}` : `Removed the category from ${n}.`, "ok");
+    B.picked.clear(); $("#orgCat").value = "";
+    render();
+  };
+  $("#orgBar").onsubmit = (ev) => { ev.preventDefault(); const c = $("#orgCat").value.trim(); if (!c) { $("#orgCat").focus(); showMsg("Type a category name (or pick one from the list)."); return; } apply(c); };
+  $("#orgRemove").onclick = () => apply("");
+})();
 
 // Picking "My team" clears line-ups built for the old team, and moves the report off your own team.
 function setMyTeam(key) {
@@ -303,9 +449,13 @@ function renderReport() {
   const tabs = [["overview", "Scouting report"], ["roster", "Roster & ratings"], ["matchup", "Matchup"], ["patterns", "Lineup patterns"], ["plan", "Game plan"]];
   el.innerHTML = `
     ${S.example ? `<div class="exbanner">Example data: two fictional teams so you can see the report. ${isAdmin() ? "Search for a real team above and these disappear." : "They'll be replaced once your admin scouts real teams."}</div>` : ""}
-    <div class="hdr"><div style="min-width:0"><div class="eyebrow">${esc(t.flight || t.header || "")}</div><h2>${esc(t.name)}</h2>
-      <div class="legend" style="margin-top:6px"><span class="pill">${esc(t.league || "")} ${esc(t.gender || "")} ${esc(t.level || "")}</span><span class="pill num">${t.roster.length} players</span><span class="pill num">${A.nMatches} scorecards</span><span class="muted">Updated ${new Date(t.fetchedAt).toLocaleDateString()}</span></div></div>
+    <div class="hdr"><div style="min-width:0"><div class="eyebrow">${esc(t.flight || t.header || "")}</div><h2 id="teamTitle">${esc(dn(t))}</h2>${t.nick ? `<div class="realnm">${esc(t.name)}</div>` : ""}
+      <form id="nickForm" class="nickform" hidden><input type="text" id="nickInput" maxlength="40" placeholder="${esc(t.name)}" aria-label="Team nickname" value="${esc(t.nick || "")}"><button class="btn small primary" type="submit">Save</button><button class="btn small" type="button" id="nickCancel">Cancel</button></form>
+      <form id="catForm" class="nickform" hidden><input type="text" id="catInput" list="catList" maxlength="40" placeholder="Category, e.g. Sectionals 2026" aria-label="Team category" value="${esc(t.cat || "")}"><button class="btn small primary" type="submit">Save</button><button class="btn small" type="button" id="catCancel">Cancel</button></form>
+      <div class="legend" style="margin-top:6px">${t.cat ? `<span class="tag cat" title="Category">${esc(t.cat)}</span>` : ""}<span class="pill">${esc(t.league || "")} ${esc(t.gender || "")} ${esc(t.level || "")}</span><span class="pill num">${t.roster.length} players</span><span class="pill num">${A.nMatches} scorecards</span><span class="muted">Updated ${new Date(t.fetchedAt).toLocaleDateString()}</span></div></div>
       <div class="acts">${!t.example && isAdmin() ? `<button class="btn small" id="refreshBtn" title="Re-load every scouted team from TennisRecord. Takes a few minutes per team; it keeps running if you close the page.">Refresh all teams</button>` : ""}
+        ${isAdmin() || t.example ? `<button class="btn small" id="nickBtn" title="Give this team a short name everyone sees (leave blank to use the TennisRecord name)">${t.nick ? "Edit nickname" : "Add nickname"}</button>` : ""}
+        ${!t.example && isAdmin() ? `<button class="btn small" id="catBtn" title="File this team under a category on the board (leave blank to remove)">${t.cat ? "Change category" : "Set category"}</button>` : ""}
         ${isMine ? "" : `<button class="btn small" id="mineBtn">This is my team</button>`}
         ${!t.example && isAdmin() ? `<button class="btn small" id="delBtn">Remove</button>` : ""}</div></div>
     <div class="tabs" role="tablist">${tabs.map(([k, l]) => `<button role="tab" aria-selected="${S.tab === k}" data-tab="${k}">${l}</button>`).join("")}</div>
@@ -314,6 +464,8 @@ function renderReport() {
   const rb = $("#refreshBtn"); if (rb) rb.onclick = refreshAllTeams;
   const mb = $("#mineBtn"); if (mb) mb.onclick = () => setMyTeam(t.key);
   const dbt = $("#delBtn"); if (dbt) dbt.onclick = () => confirmDelete(t, dbt);
+  wireNickname(t);
+  wireCategory(t);
   const P = $("#panel");
   if (S.tab === "overview") P.innerHTML = overview(t, A, lw, ll, pw, pl);
   else if (S.tab === "roster") renderRoster(P, t, A);
@@ -454,7 +606,7 @@ function patterns(t, A) {
 // "My team" and "Opponent" pickers shown at the top of the Matchup tab (handy on phones, where the team board is far above).
 function matchupPickers(opp) {
   const ts = teamList();
-  const o = (sel, skip) => ts.filter((t) => t.key !== skip).map((t) => `<option value="${esc(t.key)}" ${t.key === sel ? "selected" : ""}>${esc(teamLabel(t))}</option>`).join("");
+  const o = (sel, skip) => teamOptions(ts.filter((t) => t.key !== skip), sel);
   return `<div class="mupick">
     <div class="field"><label class="eyebrow" for="muMy">My team</label><select id="muMy"><option value="">— choose your team —</option>${o(S.cfg.myKey, null)}</select></div>
     <div class="field"><label class="eyebrow" for="muOpp">Opponent</label><select id="muOpp">${o(opp.key, S.cfg.myKey)}</select></div></div>`;
@@ -488,12 +640,12 @@ function renderMatchup(P, opp, oA) {
    <div class="tiles">
      <div class="tile"><span class="eyebrow">Win chance vs ${esc(cur.label.toLowerCase())}</span><span class="v">${pct(ev.team)}</span><span class="s num">Expected courts ${ev.exp.toFixed(1)} of ${oA.slots.length}</span></div>
      <div class="tile"><span class="eyebrow">Across their options</span><span class="v">${pct(weighted)}</span><span class="s">Most likely 60% · stacked 25% · loaded bottom 15%</span></div>
-     <div class="tile"><span class="eyebrow">Core strength</span><span class="v num" style="font-size:24px"><span style="color:var(--us)">${f2(mA.coreAvg)}</span> <span class="muted" style="font-size:16px">vs</span> <span style="color:var(--them)">${f2(oA.coreAvg)}</span></span><span class="s">${esc(short2(my.name))} vs ${esc(short2(opp.name))}</span></div>
+     <div class="tile"><span class="eyebrow">Core strength</span><span class="v num" style="font-size:24px"><span style="color:var(--us)">${f2(mA.coreAvg)}</span> <span class="muted" style="font-size:16px">vs</span> <span style="color:var(--them)">${f2(oA.coreAvg)}</span></span><span class="s">${esc(short2(dn(my)))} vs ${esc(short2(dn(opp)))}</span></div>
    </div>
    <div class="sec"><h3>Their line-up</h3><div class="scen" role="group" aria-label="Opponent line-up">${scenList.map((s) => `<button aria-pressed="${s.key === cur.key}" data-sc="${s.key}">${esc(s.label)}</button>`).join("")}</div></div>
    <div class="sec"><div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;justify-content:space-between"><h3>Court by court</h3>
      <div style="display:flex;gap:6px;flex-wrap:wrap"><button class="btn small primary" id="optBtn">Optimize my line-up</button></div></div>
-     <div class="legend"><span><i style="background:var(--us)"></i>${esc(my.name)}</span><span><i style="background:var(--them)"></i>${esc(opp.name)}</span></div>
+     <div class="legend"><span><i style="background:var(--us)"></i>${esc(dn(my))}</span><span><i style="background:var(--them)"></i>${esc(dn(opp))}</span></div>
      <div class="tbl-wrap"><table class="t mu"><tr class="hd"><th>Court</th><th>Your players</th><th></th><th style="text-align:center">Win</th><th>Their players</th></tr>
      ${oA.slots.map((s) => {
        const per = ev.per[s]; const n = s[0] === "S" ? 1 : 2; const mine = S.mine[s] || [], th = cur.lineup[s] || [];
@@ -506,7 +658,7 @@ function renderMatchup(P, opp, oA) {
      }).join("")}</table></div>
      <p class="muted" style="margin:0;font-size:12.5px;max-width:80ch">Win chance per court comes from the rating gap (0.10 ≈ 68%, 0.20 ≈ 82%). Doubles strength is the pair average, nudged by how the pair has done together; a player with no singles on record gives up a little at singles. The optimizer maximizes the chance of winning the team match, so it will sometimes concede one court to win the others.</p></div>
    <div class="sec"><h3>Who's available</h3><div class="avail">${my.roster.map((r) => `<label class="${myAv[r.name] === false ? "off" : ""}"><input type="checkbox" data-av="${esc(r.name)}" ${myAv[r.name] === false ? "" : "checked"}> ${esc(r.name)} <span class="muted num">${f2(TR.ratingOf(my, r.name))}</span></label>`).join("")}</div></div>
-   <div class="sec"><h3>Strength ladder</h3><div class="legend"><span><i style="background:var(--us)"></i>${esc(my.name)}</span><span><i style="background:var(--them)"></i>${esc(opp.name)}</span></div><div class="chart" id="ladder"></div></div>`;
+   <div class="sec"><h3>Strength ladder</h3><div class="legend"><span><i style="background:var(--us)"></i>${esc(dn(my))}</span><span><i style="background:var(--them)"></i>${esc(dn(opp))}</span></div><div class="chart" id="ladder"></div></div>`;
   wirePickers(P);
   P.querySelectorAll("[data-sc]").forEach((b) => (b.onclick = () => { S.scen = b.dataset.sc; renderReport(); }));
   P.querySelectorAll("[data-my]").forEach((sel) => (sel.onchange = () => { const s = sel.dataset.my, i = +sel.dataset.i; const v = sel.value; Object.keys(S.mine).forEach((k) => (S.mine[k] = (S.mine[k] || []).map((x) => (x === v && !(k === s) ? "" : x)))); S.mine[s] = S.mine[s] || []; S.mine[s][i] = v; renderReport(); }));
@@ -565,11 +717,11 @@ function planBrief(opp, oA) {
   const pl = (t, A) => Object.values(A.players).filter((p) => !p.offRoster).map((p) => { const d = (t.deep || {})[p.name] || {}; return { name: p.name, ntrp: p.ntrp + (d.ntrpType || ""), dyn: p.rating != null ? +p.rating.toFixed(3) : null, here: `${p.w}-${p.l}`, singles: `${p.sw}-${p.sl}`, courts: Object.fromEntries(Object.entries(p.lines).map(([k, v]) => [k, `${v.w}-${v.l}`])), tb3: d.tb3 || null, postseason: d.post || null, note: (S.notes[slug(p.name)] || {}).text || undefined }; });
   const brief = {
     league: `${opp.league} ${opp.gender} ${opp.level}`, format: oA.slots.join(", "),
-    opponent: { name: opp.name, coreStrength: +oA.coreAvg.toFixed(3), style: oA.style, players: pl(opp, oA), pairs: oA.pairs.slice(0, 10).map((p) => ({ pair: p.a.join(" & "), wl: `${p.w}-${p.l}`, courts: p.lines, avg: p.rating && +p.rating.toFixed(3) })), scenarios: sc.map((s) => ({ label: s.label, weight: s.weight, lineup: s.lineup })), recentMatches: oA.matches.slice(-6).map((m) => ({ date: m.date, opp: m.opp, post: m.post, result: `${m.w}-${m.l}`, lines: m.lines.map((x) => `${x.line} ${x.us.join("/")} ${x.won ? "W" : "L"} ${x.score || ""}`) })) },
+    opponent: { name: opp.name, nickname: opp.nick || undefined, coreStrength: +oA.coreAvg.toFixed(3), style: oA.style, players: pl(opp, oA), pairs: oA.pairs.slice(0, 10).map((p) => ({ pair: p.a.join(" & "), wl: `${p.w}-${p.l}`, courts: p.lines, avg: p.rating && +p.rating.toFixed(3) })), scenarios: sc.map((s) => ({ label: s.label, weight: s.weight, lineup: s.lineup })), recentMatches: oA.matches.slice(-6).map((m) => ({ date: m.date, opp: m.opp, post: m.post, result: `${m.w}-${m.l}`, lines: m.lines.map((x) => `${x.line} ${x.us.join("/")} ${x.won ? "W" : "L"} ${x.score || ""}`) })) },
   };
   if (mA) {
     const mine = S.mine || (TR.optimize(my, mA, availNames(my), opp, oA, sc) || {}).lineup || {};
-    brief.myTeam = { name: my.name, coreStrength: +mA.coreAvg.toFixed(3), available: availNames(my), players: pl(my, mA), plannedLineup: mine,
+    brief.myTeam = { name: my.name, nickname: my.nick || undefined, coreStrength: +mA.coreAvg.toFixed(3), available: availNames(my), players: pl(my, mA), plannedLineup: mine,
       courtOdds: Object.fromEntries(sc.map((s) => [s.label, Object.fromEntries(Object.entries(TR.evalLineup(my, mA, mine, opp, oA, s.lineup).per).map(([k, v]) => [k, Math.round(v.p * 100) + "%"]))])) };
   }
   return brief;

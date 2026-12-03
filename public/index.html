@@ -46,6 +46,26 @@
   <aside class="board" aria-label="Scouted teams">
     <h2>Scouted teams</h2>
     <div class="field"><label class="eyebrow" for="mySel">My team</label><select id="mySel"></select></div>
+    <div class="boardtools" id="boardTools">
+      <input type="search" id="boardFind" placeholder="Find a scouted team…" aria-label="Find a scouted team" autocomplete="off">
+      <div class="boardrow">
+        <label class="eyebrow" for="groupSel">Group by</label>
+        <select id="groupSel">
+          <option value="league">League &amp; level</option>
+          <option value="cat">Category</option>
+          <option value="year">Season</option>
+          <option value="none">None (newest first)</option>
+        </select>
+        <button class="btn small" id="orgBtn" type="button" hidden title="Tick teams and put them in a category">Organize</button>
+      </div>
+      <div class="boardrow muted" id="boardCount"></div>
+    </div>
+    <form class="orgbar" id="orgBar" hidden>
+      <div class="boardrow"><b id="orgN">0 selected</b><span class="spacer"></span><button class="btn small" type="button" id="orgAll">Select shown</button><button class="btn small" type="button" id="orgNone">Clear</button></div>
+      <input type="text" id="orgCat" list="catList" maxlength="40" placeholder="Category, e.g. Sectionals 2026" aria-label="Category for the selected teams">
+      <div class="boardrow"><button class="btn small primary" type="submit">Move to category</button><button class="btn small" type="button" id="orgRemove">Remove category</button><span class="spacer"></span><button class="btn small" type="button" id="orgDone">Done</button></div>
+    </form>
+    <datalist id="catList"></datalist>
     <div id="boardList" class="board"></div>
   </aside>
   <section class="report" id="report"></section>
