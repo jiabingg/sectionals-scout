@@ -218,3 +218,6 @@ body{margin:0}
 .tcard.picked{border-color:var(--court);background:var(--sunk)}
 @media (max-width:640px){.boardtools input[type=search],.orgbar input{font-size:16px}}
 .boardtools[hidden]{display:none}
+#showSel{flex:1 1 140px;min-width:0}
+#showSel.on{border-color:var(--court);box-shadow:inset 0 0 0 1px var(--court);font-weight:600}
+#boardCount a{color:var(--court)}

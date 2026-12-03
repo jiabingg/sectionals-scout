@@ -271,8 +271,11 @@ function render() {
 
 // ---------- board: find, group, organize into categories ----------
 // Group-by choice and collapsed groups are remembered per browser; categories themselves are shared (server).
-const B = (() => { let s = {}; try { s = JSON.parse(store.get("ss_board") || "{}") || {}; } catch (e) {} return { group: s.group || null, closed: s.closed || {}, find: "", org: false, picked: new Set() }; })();
-function saveBoard() { store.set("ss_board", JSON.stringify({ group: B.group, closed: B.closed })); }
+const B = (() => { let s = {}; try { s = JSON.parse(store.get("ss_board") || "{}") || {}; } catch (e) {} return { group: s.group || null, closed: s.closed || {}, show: s.show || "", find: "", org: false, picked: new Set() }; })();
+function saveBoard() { store.set("ss_board", JSON.stringify({ group: B.group, closed: B.closed, show: B.show })); }
+// "Show" filter: "" = all teams, else one league & level label.
+function shown(t) { return !B.show || leagueLabel(t) === B.show; }
+const byName = (a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: "base" });
 // Default: by category once any team has one, else by league & level.
 function groupMode() { return B.group || (teamList().some((t) => t.cat) ? "cat" : "league"); }
 // "Adult 18+ · Women 4.0" (mixed leagues skip the gender).
@@ -331,11 +334,16 @@ function renderBoard() {
   $("#orgBar").hidden = !B.org;
   $("#orgN").textContent = `${B.picked.size} selected`;
   $("#catList").innerHTML = categories().map((c) => `<option value="${esc(c)}">`).join("");
-  const list = all.filter((t) => findMatch(t, B.find));
-  $("#boardCount").textContent = !all.length ? "" : B.find ? `${list.length} of ${all.length} teams` : `${all.length} team${all.length === 1 ? "" : "s"}`;
+  const leagues = [...new Set(all.map(leagueLabel).filter(Boolean))].sort(byName);
+  if (B.show && all.length && !S.example && !leagues.includes(B.show)) { B.show = ""; saveBoard(); } // that league's teams were all removed
+  $("#showSel").innerHTML = `<option value="">All teams (${all.length})</option>` + leagues.map((l) => `<option value="${esc(l)}" ${l === B.show ? "selected" : ""}>${esc(l)} (${all.filter((t) => leagueLabel(t) === l).length})</option>`).join("");
+  $("#showSel").classList.toggle("on", !!B.show);
+  const list = all.filter((t) => shown(t) && findMatch(t, B.find));
+  $("#boardCount").innerHTML = !all.length ? "" : B.find || B.show ? `${list.length} of ${all.length} teams${B.show ? ` · <a href="#" id="showAll">show all</a>` : ""}` : `${all.length} team${all.length === 1 ? "" : "s"}`;
+  const sa = $("#showAll"); if (sa) sa.onclick = (e) => { e.preventDefault(); B.show = ""; saveBoard(); renderBoard(); };
   const el = $("#boardList");
   if (!all.length) { el.innerHTML = `<p class="muted">Teams you scout land here, so you can flip between sectionals opponents without reloading.</p>`; return; }
-  if (!list.length) { el.innerHTML = `<p class="muted">No scouted team matches “${esc(B.find)}”.</p>`; return; }
+  if (!list.length) { el.innerHTML = `<p class="muted">No scouted team${B.show ? ` in ${esc(B.show)}` : ""}${B.find ? ` matches “${esc(B.find)}”` : ""}.</p>`; return; }
   const groups = groupTeams(list, mode);
   if (mode === "none") el.innerHTML = list.map((t) => teamCard(t, my)).join("");
   else el.innerHTML = groups.map((g) => {
@@ -379,9 +387,10 @@ async function setCategory(keys, cat) {
   find.addEventListener("input", () => { B.find = find.value.trim(); renderBoard(); });
   find.addEventListener("keydown", (e) => { if (e.key === "Escape") { find.value = ""; B.find = ""; renderBoard(); } });
   $("#groupSel").onchange = (e) => { B.group = e.target.value; saveBoard(); render(); };
+  $("#showSel").onchange = (e) => { B.show = e.target.value; saveBoard(); renderBoard(); };
   $("#orgBtn").onclick = () => { B.org = !B.org; if (!B.org) B.picked.clear(); renderBoard(); if (B.org) $("#orgCat").focus(); };
   $("#orgDone").onclick = () => { B.org = false; B.picked.clear(); renderBoard(); };
-  $("#orgAll").onclick = () => { teamList().filter((t) => findMatch(t, B.find)).forEach((t) => B.picked.add(t.key)); renderBoard(); };
+  $("#orgAll").onclick = () => { teamList().filter((t) => shown(t) && findMatch(t, B.find)).forEach((t) => B.picked.add(t.key)); renderBoard(); };
   $("#orgNone").onclick = () => { B.picked.clear(); renderBoard(); };
   const apply = async (cat) => {
     const keys = [...B.picked];

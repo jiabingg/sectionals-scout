@@ -12,7 +12,7 @@ Opponent scouting for USTA Southern California league captains. It reads team ro
 
 **Team nicknames** (admin): on a team's report, **Add nickname** gives it a short name that everyone sees in place of the TennisRecord name (the real name still shows underneath). Refreshing keeps it; clear the box to remove it.
 
-**Organizing the board**: once you have a few teams, the left column gets a **Find** box and a **Group by** menu (League & level, Category, Season, or None). Groups fold up when you click their heading; each browser remembers the grouping and which groups are folded. The team dropdowns follow the same grouping.
+**Organizing the board**: once you have a few teams, the left column gets a **Show** menu (all teams, or just one league & level such as "Adult 18+ · Women 4.0"), a **Find** box and a **Group by** menu (League & level, Category, Season, or None). Groups fold up when you click their heading; each browser remembers the grouping and which groups are folded. The team dropdowns follow the same grouping.
 
 **Team categories** (admin): file teams under your own categories, like "Sectionals 2026" or "Local flight". Click **Organize** on the board, tick teams (or **Select** a whole group), type a category and click **Move to category**. To file one team, open its report and click **Set category**. Everyone sees the categories; refreshing keeps them. Once any team has a category, the board groups by category unless someone picks another grouping.
 
