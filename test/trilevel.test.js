@@ -9,7 +9,7 @@ const TR = new Function(fs.readFileSync(path.join(__dirname, "..", "public", "co
 function team(name, level, base) {
   const roster = [];
   [[level, 0], [level - 0.5, 0.3], [level - 1, 0.6]].forEach(([lv, bump], k) => {
-    for (let i = 0; i < 4; i++) roster.push({ name: `${name} ${lv.toFixed(1)}-${i}`, ntrp: lv.toFixed(1), rating: +(base + bump - i * 0.02).toFixed(2) });
+    for (let i = 0; i < 4; i++) roster.push({ name: `${name} ${lv.toFixed(1)}-${i}`, ntrp: lv.toFixed(1), rating: +(base + bump - i * 0.02).toFixed(2), localS: "0-0", localD: "2-1" });
   });
   return { name, key: name, year: "2026", league: "Tri-Level 18+", gender: "F", level: level.toFixed(1), header: `Tri-Level 18+ So California F ${level.toFixed(1)}`, roster, matches: [], deep: {} };
 }
@@ -54,4 +54,35 @@ test("not enough players for the bottom line: optimizer says it couldn't build a
   const o = TR.optimize(my, mA, avail2, opp, oA, sc, { restarts: 10 });
   assert.ok(o.legal);
   o.lineup.D1.forEach((n) => assert.strictEqual(lvOf(my, n), 3.5));
+});
+
+test("sectionals eligibility: fewer than 2 local matches = not eligible, never in any line-up", () => {
+  const my = team("Mine", 4.5, 4.3), opp = team("Them", 4.5, 4.32);
+  // the two best 4.5s on each side have only 1 local match (one per roster record, one per scorecard-less)
+  [my, opp].forEach((t) => { t.roster[0].localD = "1-0"; t.roster[1].localD = "0-0"; t.roster[1].localS = "0-1"; });
+  const mA = TR.analyze(my), oA = TR.analyze(opp);
+  assert.deepStrictEqual([0, 1, 2].map((i) => mA.players[my.roster[i].name].eligible), [false, false, true]);
+  assert.strictEqual(mA.players[my.roster[0].name].matches, 1);
+  const dq = new Set([my.roster[0].name, my.roster[1].name, opp.roster[0].name, opp.roster[1].name]);
+  const sc = TR.scenarios(opp, oA);
+  sc.forEach((x) => Object.values(x.lineup).flat().forEach((n) => assert.ok(!dq.has(n), `${x.key} used ${n}`)));
+  Object.values(TR.predict(opp, oA).lineup).flat().forEach((n) => assert.ok(!dq.has(n)));
+  const o = TR.optimize(my, mA, my.roster.map((r) => r.name), opp, oA, sc, { restarts: 10 });
+  assert.ok(o.legal);
+  Object.values(o.lineup).flat().forEach((n) => assert.ok(!dq.has(n), `optimizer used ${n}`));
+  // scorecards count too: two local matches on record make a player eligible even if the roster record is blank
+  const t2 = team("Two", 4.0, 3.8); t2.roster[0].localD = null;
+  const mk = (mid, who) => ({ mid, date: "05/0" + mid.slice(-1) + "/2026", type: "Local Match", home: "Two", visit: "X", lines: [{ line: "D1", home: who, visit: ["a", "b"], winner: "home", score: "6-1 6-1" }] });
+  t2.matches = [mk("m1", [t2.roster[0].name, t2.roster[1].name]), mk("m2", [t2.roster[0].name, t2.roster[2].name])];
+  assert.strictEqual(TR.analyze(t2).players[t2.roster[0].name].eligible, true);
+});
+
+test("defaults count toward the 2 matches (Kiana Lua case: roster local 0-0, four default wins on scorecards)", () => {
+  const t = team("Bako", 4.5, 4.3); const k = t.roster[0]; k.localS = null; k.localD = "0-0";
+  const card = (mid, d) => ({ mid, date: `07/${10 + d}/2026`, type: "Local Match", home: "Bako", visit: "Opp", lines: [{ line: "D1", home: [k.name, t.roster[1].name], visit: [], winner: "home", score: "6-0 6-0" }] });
+  t.matches = [card("d1", 1), card("d2", 2)];
+  const p = TR.analyze(t).players[k.name];
+  assert.deepStrictEqual([p.matches, p.defaults, p.eligible], [2, 2, true]);
+  t.matches = [card("d1", 1)];
+  assert.strictEqual(TR.analyze(t).players[k.name].eligible, false);
 });

@@ -22,6 +22,10 @@ TR.slotsOf = (fmt) => {
   const s = []; for (let i = 1; i <= fmt.singles; i++) s.push("S" + i); for (let i = 1; i <= fmt.doubles; i++) s.push("D" + i); return s;
 };
 
+// ---------- sectionals eligibility ----------
+TR.MIN_MATCHES = 2; // a player needs at least 2 local matches for the team to play at sectionals
+TR.eligible = (A, name) => !!(A && A.players[name] && A.players[name].eligible);
+
 // ---------- Tri-Level line levels ----------
 // Each doubles line has a level; D1 = the team's level, then half a level lower per line
 // (4.5 team: D1 4.5, D2 4.0, D3 3.5; 4.0 team: D1 4.0, D2 3.5, D3 3.0). A player plays the line of their own
@@ -106,13 +110,23 @@ TR.analyze = (team) => {
       p.lines[x.line].n++; p.lines[x.line].wt += wgt;
       if (x.won === true) { p.w++; p.lines[x.line].w++; x.line[0] === "S" ? p.sw++ : p.dw++; if (x.close) p.closeW++; }
       if (x.won === false) { p.l++; p.lines[x.line].l++; x.line[0] === "S" ? p.sl++ : p.dl++; if (x.close) p.closeL++; }
-      p.played++; if (x.post) p.postPlayed++; p.last = x.date;
+      p.played++; if (x.post) p.postPlayed++; else if (!x.them.length) p.defaults = (p.defaults || 0) + 1; p.last = x.date;
     });
     if (x.us.length === 2) {
       const k = [...x.us].sort().join(" + ");
       const pr = pairs[k] || (pairs[k] = { key: k, a: [...x.us].sort(), n: 0, w: 0, l: 0, lines: {}, wt: 0, post: 0 });
       pr.n++; pr.wt += wgt; if (x.won === true) pr.w++; if (x.won === false) pr.l++; pr.lines[x.line] = (pr.lines[x.line] || 0) + 1; if (x.post) pr.post++;
     }
+  });
+  // Sectionals eligibility: at least TR.MIN_MATCHES local matches for this team, defaults included (Bin, Dec 2026).
+  // Count = the higher of TennisRecord's roster local record (Local Singles + Local Doubles W-L, which leaves defaults
+  // out) and the local scorecards loaded here (a default = a court with no opposing players).
+  const wlN = (v) => { const [w, l] = WL(v); return w + l; };
+  const rosterLocal = {}; team.roster.forEach((r) => (rosterLocal[r.name] = wlN(r.localS) + wlN(r.localD)));
+  Object.values(players).forEach((p) => {
+    p.localPlayed = p.played - p.postPlayed;
+    p.matches = Math.max(rosterLocal[p.name] || 0, p.localPlayed);
+    p.eligible = !p.offRoster && p.matches >= TR.MIN_MATCHES;
   });
   Object.values(pairs).forEach((pr) => { pr.rating = TR.pairRating(team, pr.a); pr.mainLine = Object.entries(pr.lines).sort((a, b) => b[1] - a[1])[0][0]; });
   // line profile
@@ -156,11 +170,11 @@ TR.predict = (team, A) => {
     else A.pairs.forEach((pr) => { const c = pr.lines[s]; if (c) cand.push({ slot: s, who: pr.a, score: pr.wt * (c / pr.n) }); });
   });
   cand.sort((a, b) => b.score - a.score);
-  for (let i = cand.length - 1; i >= 0; i--) if (!cand[i].who.every((n) => TR.canPlay(team, n, cand[i].slot))) cand.splice(i, 1); // Tri-Level line levels
+  for (let i = cand.length - 1; i >= 0; i--) if (!cand[i].who.every((n) => TR.eligible(A, n) && TR.canPlay(team, n, cand[i].slot))) cand.splice(i, 1); // eligible + Tri-Level line rules
   const used = new Set(), out = {};
   cand.forEach((c) => { if (out[c.slot] || c.who.some((n) => used.has(n))) return; out[c.slot] = c.who; c.who.forEach((n) => used.add(n)); });
   // fill holes with best remaining by rating
-  const pool = Object.values(A.players).filter((p) => !used.has(p.name) && p.rating != null && !p.offRoster).sort((a, b) => b.rating - a.rating);
+  const pool = Object.values(A.players).filter((p) => !used.has(p.name) && p.rating != null && p.eligible).sort((a, b) => b.rating - a.rating);
   A.slots.forEach((s) => {
     if (out[s]) return;
     const need = s[0] === "S" ? 1 : 2; const pick = [];
@@ -181,8 +195,7 @@ TR.predict = (team, A) => {
 TR.scenarios = (team, A) => {
   A = A || TR.analyze(team);
   const pred = TR.predict(team, A);
-  const avail = Object.values(A.players).filter((p) => p.rating != null && !p.offRoster && p.played > 0);
-  const pool0 = (avail.length >= A.slots.length * 2 ? avail : Object.values(A.players).filter((p) => p.rating != null)).sort((a, b) => b.rating - a.rating);
+  const pool0 = Object.values(A.players).filter((p) => p.rating != null && p.eligible).sort((a, b) => b.rating - a.rating);
   const build = (order) => {
     const used = new Set(), out = {};
     const singlesFirst = A.slots.filter((s) => s[0] === "S");
@@ -202,7 +215,7 @@ TR.scenarios = (team, A) => {
   };
   if (TR.isTri(team)) {
     // Lines are fixed by level, so "stacked top"/"loaded bottom" don't apply: compare history with their best pair at each level.
-    const pool = Object.values(A.players).filter((p) => p.rating != null).sort((a, b) => b.rating - a.rating);
+    const pool = Object.values(A.players).filter((p) => p.rating != null && p.eligible).sort((a, b) => b.rating - a.rating);
     const used = new Set(), best = {};
     A.slots.forEach((s) => {
       const pick = pool.filter((p) => !used.has(p.name) && TR.canPlay(team, p.name, s)).slice(0, s[0] === "S" ? 1 : 2).map((p) => p.name);
@@ -275,7 +288,7 @@ TR.optimize = (my, myA, availNames, opp, oppA, scen, opts) => {
   const slots = myA.slots;
   const genders = {}; Object.entries(my.deep || {}).forEach(([n, d]) => (genders[n] = d.gender));
   const units = []; slots.forEach((s) => { const n = s[0] === "S" ? 1 : 2; for (let i = 0; i < n; i++) units.push(s); });
-  const pool = availNames.filter((n) => TR.ratingOf(my, n) != null);
+  const pool = availNames.filter((n) => TR.ratingOf(my, n) != null && TR.eligible(myA, n));
   if (pool.length < units.length) return null;
   const toLineup = (arr) => { const out = {}; units.forEach((s, i) => { (out[s] = out[s] || []).push(arr[i]); }); return out; };
   // Illegal line-ups score below -1, worse the more rules they break, so the swap search walks toward a legal one.
