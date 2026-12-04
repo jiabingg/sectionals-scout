@@ -1,4 +1,4 @@
-// Tri-Level line levels: D1 = team level, D2 half a level lower, D3 a full level lower; players play their own level.
+// Tri-Level line levels: D1 = team level, D2 half a level lower, D3 a full level lower; players play their own level or one up.
 const test = require("node:test");
 const assert = require("node:assert");
 const fs = require("fs");
@@ -20,33 +20,38 @@ test("line levels for 4.5 and 4.0 Tri-Level teams; non-Tri-Level teams have none
   assert.deepStrictEqual(["D1", "D2", "D3"].map((s) => TR.lineLevel(a, s)), [4.5, 4.0, 3.5]);
   assert.deepStrictEqual(["D1", "D2", "D3"].map((s) => TR.lineLevel(b, s)), [4.0, 3.5, 3.0]);
   assert.strictEqual(TR.lineLevel({ ...a, league: "Adult 18+", header: "Adult 18+ So California F 4.5" }, "D1"), null);
-  assert.strictEqual(TR.canPlay(a, "A 3.5-0", "D1"), false);
-  assert.strictEqual(TR.canPlay(a, "A 3.5-0", "D3"), true);
+  // 4.5 team: D1 = 4.5 or 4.0, D2 = 4.0 or 3.5, D3 = 3.5 only
+  const ok = (n, s) => TR.canPlay(a, `A ${n}-0`, s);
+  assert.deepStrictEqual(["D1", "D2", "D3"].map((s) => ok("4.5", s)), [true, false, false]);
+  assert.deepStrictEqual(["D1", "D2", "D3"].map((s) => ok("4.0", s)), [true, true, false]);
+  assert.deepStrictEqual(["D1", "D2", "D3"].map((s) => ok("3.5", s)), [false, true, true]);
+  assert.deepStrictEqual(["D1", "D2", "D3"].map((s) => TR.lineRule(a, s)), ["4.5 or 4.0", "4.0 or 3.5", "3.5 only"]);
+  assert.deepStrictEqual(["D1", "D2", "D3"].map((s) => TR.lineRule(b, s)), ["4.0 or 3.5", "3.5 or 3.0", "3.0 only"]);
   assert.strictEqual(TR.canPlay(a, "Unknown sub", "D1"), true);
 });
 
-test("optimizer, prediction and opponent scenarios keep every player on their own level", () => {
-  TR.rules.playUp = false;
+test("optimizer, prediction and opponent scenarios keep every player on a legal line", () => {
   const my = team("Mine", 4.5, 4.3), opp = team("Them", 4.5, 4.32);
   const mA = TR.analyze(my), oA = TR.analyze(opp);
   assert.deepStrictEqual(mA.slots, ["D1", "D2", "D3"]);
   const sc = TR.scenarios(opp, oA);
   assert.deepStrictEqual(sc.map((x) => x.key), ["pred", "best"]);
-  sc.forEach((x) => ["D1", "D2", "D3"].forEach((s) => x.lineup[s].forEach((n) => assert.strictEqual(lvOf(opp, n), TR.lineLevel(opp, s), `${x.key} ${s} ${n}`))));
+  sc.forEach((x) => ["D1", "D2", "D3"].forEach((s) => x.lineup[s].forEach((n) => assert.ok(TR.canPlay(opp, n, s), `${x.key} ${s} ${n}`))));
   const o = TR.optimize(my, mA, my.roster.map((r) => r.name), opp, oA, sc, { restarts: 10 });
   assert.ok(o.legal);
-  ["D1", "D2", "D3"].forEach((s) => o.lineup[s].forEach((n) => assert.strictEqual(lvOf(my, n), TR.lineLevel(my, s))));
+  ["D1", "D2", "D3"].forEach((s) => o.lineup[s].forEach((n) => assert.ok(TR.canPlay(my, n, s), `${s} ${n}`)));
+  // the 3.5s out-rate everyone here, but can't go above D2; no 4.5 may drop to D2/D3
+  o.lineup.D1.forEach((n) => assert.ok(lvOf(my, n) >= 4.0));
+  o.lineup.D3.forEach((n) => assert.strictEqual(lvOf(my, n), 3.5));
 });
 
-test("not enough players at a level: optimizer says it couldn't build a legal line-up; play-up fixes it", () => {
+test("not enough players for the bottom line: optimizer says it couldn't build a legal line-up", () => {
   const my = team("Mine", 4.0, 3.8), opp = team("Them", 4.0, 3.8);
   const mA = TR.analyze(my), oA = TR.analyze(opp), sc = TR.scenarios(opp, oA);
-  const avail = my.roster.map((r) => r.name).filter((n) => !/ 3\.0-[1-3]$/.test(n)); // only one 3.0 available
-  TR.rules.playUp = false;
+  const avail = my.roster.map((r) => r.name).filter((n) => !/ 3\.0-[1-3]$/.test(n)); // only one 3.0 available; D3 is 3.0 only
   assert.strictEqual(TR.optimize(my, mA, avail, opp, oA, sc, { restarts: 10 }).legal, false);
-  TR.rules.playUp = true; // a 3.0 may play the 3.5 line, not the reverse: D3 still needs 3.0s
-  assert.strictEqual(TR.canPlay(my, "Mine 3.0-0", "D2"), true);
-  assert.strictEqual(TR.canPlay(my, "Mine 3.5-0", "D3"), false);
-  assert.strictEqual(TR.canPlay(my, "Mine 3.0-0", "D1"), false); // two levels up: never
-  TR.rules.playUp = false;
+  const avail2 = my.roster.map((r) => r.name).filter((n) => !/ 4\.0-[0-3]$/.test(n)); // no 4.0s: 3.5s play up to D1
+  const o = TR.optimize(my, mA, avail2, opp, oA, sc, { restarts: 10 });
+  assert.ok(o.legal);
+  o.lineup.D1.forEach((n) => assert.strictEqual(lvOf(my, n), 3.5));
 });

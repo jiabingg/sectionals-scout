@@ -23,10 +23,10 @@ TR.slotsOf = (fmt) => {
 };
 
 // ---------- Tri-Level line levels ----------
-// Each doubles line is its own NTRP level; D1 = the team's level, then half a level lower per line
+// Each doubles line has a level; D1 = the team's level, then half a level lower per line
 // (4.5 team: D1 4.5, D2 4.0, D3 3.5; 4.0 team: D1 4.0, D2 3.5, D3 3.0). A player plays the line of their own
-// level; with TR.rules.playUp they may also play one level higher (some sections allow it).
-TR.rules = { playUp: false };
+// level or one level up: on a 4.5 team, D1 takes 4.5s and 4.0s, D2 takes 4.0s and 3.5s, D3 takes 3.5s only.
+// (Checked against TennisRecord scorecards, Bakersfield Tri-Level 4.5, 2026: D1 had a 4.5 with a 4.0.)
 TR.isTri = (team) => /tri-level/i.test(((team && team.league) || "") + " " + ((team && team.header) || ""));
 TR.lineLevel = (team, slot) => {
   if (!slot || slot[0] !== "D" || !TR.isTri(team)) return null;
@@ -40,13 +40,19 @@ TR.ntrpOf = (team, name) => {
   const m = String((p && p.ntrp) || (d && d.ntrp) || "").match(/\d\.\d/);
   return m ? +m[0] : null;
 };
-// Unknown NTRP (e.g. a sub missing from the roster) isn't blocked.
+// Who may play a line, as text: "4.5 or 4.0", "3.5 only" (bottom level of the team).
+TR.lineRule = (team, slot) => {
+  const lv = TR.lineLevel(team, slot); if (lv == null) return "";
+  const bottom = Math.round((parseFloat(team.level) - 1) * 10) / 10;
+  return lv - 0.5 < bottom - 1e-6 ? `${lv.toFixed(1)} only` : `${lv.toFixed(1)} or ${(lv - 0.5).toFixed(1)}`;
+};
+// Own level, or one level up. Unknown NTRP (e.g. a sub missing from the roster) isn't blocked.
 TR.canPlay = (team, name, slot) => {
   const lv = TR.lineLevel(team, slot);
   if (lv == null || !name) return true;
   const n = TR.ntrpOf(team, name);
   if (n == null) return true;
-  return Math.abs(n - lv) < 1e-6 || (TR.rules.playUp && Math.abs(lv - 0.5 - n) < 1e-6);
+  return Math.abs(n - lv) < 1e-6 || Math.abs(lv - 0.5 - n) < 1e-6;
 };
 TR.lineupOk = (team, lineup) => Object.entries(lineup || {}).every(([s, who]) => (who || []).every((n) => TR.canPlay(team, n, s)));
 

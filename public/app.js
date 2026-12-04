@@ -15,8 +15,6 @@ const store = {
   set(k, v) { try { if (v == null) localStorage.removeItem(k); else localStorage.setItem(k, v); } catch (e) {} },
 };
 
-TR.rules.playUp = store.get("ss_playup") === "1"; // Tri-Level: may players play one level up? (per browser)
-
 // ---------- API ----------
 async function api(path, opts) {
   opts = opts || {};
@@ -439,7 +437,7 @@ function matchupOpponent() {
 
 const ODDS = new Map();
 function quickOdds(my, opp) {
-  const sig = my.key + my.fetchedAt + "|" + opp.key + opp.fetchedAt + "|" + JSON.stringify(S.cfg.avail || {}) + "|" + (TR.rules.playUp ? 1 : 0);
+  const sig = my.key + my.fetchedAt + "|" + opp.key + opp.fetchedAt + "|" + JSON.stringify(S.cfg.avail || {});
   if (ODDS.has(sig)) return ODDS.get(sig);
   const mA = analysis(my), oA = analysis(opp);
   const sc = TR.scenarios(opp, oA);
@@ -661,14 +659,14 @@ function renderMatchup(P, opp, oA) {
     const lv = TR.lineLevel(team, slot), tri = lv != null;
     return `<option value="">—</option>` + names.filter((n) => n === sel || TR.canPlay(team, n, slot)).map((n) => {
       const nt = TR.ntrpOf(team, n), bad = !TR.canPlay(team, n, slot);
-      return `<option value="${esc(n)}" ${n === sel ? "selected" : ""}>${bad ? "⚠ " : ""}${esc(n)}${tri && nt ? " · " + nt.toFixed(1) : ""} · ${f2(TR.ratingOf(team, n))}${bad ? ` (can't play ${lv.toFixed(1)})` : ""}${usedSet && usedSet.has(n) && n !== sel ? " (in line-up)" : ""}</option>`;
+      return `<option value="${esc(n)}" ${n === sel ? "selected" : ""}>${bad ? "⚠ " : ""}${esc(n)}${tri && nt ? " · " + nt.toFixed(1) : ""} · ${f2(TR.ratingOf(team, n))}${bad ? ` (can't play ${slot}: ${esc(TR.lineRule(team, slot))})` : ""}${usedSet && usedSet.has(n) && n !== sel ? " (in line-up)" : ""}</option>`;
     }).join("");
   };
   const tri = TR.isTri(my) || TR.isTri(opp);
   // players in the wrong line for their level (old picks, or not enough eligible players available)
   const badLines = (team, lu) => oA.slots.map((s) => ({ s, lv: TR.lineLevel(team, s), who: (lu[s] || []).filter((n) => n && !TR.canPlay(team, n, s)) })).filter((x) => x.who.length);
   const myBad = badLines(my, S.mine);
-  const shortLv = tri ? oA.slots.filter((s) => { const lv = TR.lineLevel(my, s); return lv != null && avail.filter((n) => TR.canPlay(my, n, s)).length < 2; }).map((s) => `${s} (${TR.lineLevel(my, s).toFixed(1)})`) : [];
+  const shortLv = tri ? oA.slots.filter((s) => { const lv = TR.lineLevel(my, s); return lv != null && avail.filter((n) => TR.canPlay(my, n, s)).length < 2; }).map((s) => `${s} (${TR.lineRule(my, s)})`) : [];
   const myNames = my.roster.map((r) => r.name).sort((a, b) => (TR.ratingOf(my, b) || 0) - (TR.ratingOf(my, a) || 0));
   const opNames = opp.roster.map((r) => r.name).sort((a, b) => (TR.ratingOf(opp, b) || 0) - (TR.ratingOf(opp, a) || 0));
   const editable = cur.key === "custom";
@@ -681,9 +679,9 @@ function renderMatchup(P, opp, oA) {
    </div>
    <div class="sec"><h3>Their line-up</h3><div class="scen" role="group" aria-label="Opponent line-up">${scenList.map((s) => `<button aria-pressed="${s.key === cur.key}" data-sc="${s.key}">${esc(s.label)}</button>`).join("")}</div></div>
    <div class="sec"><div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;justify-content:space-between"><h3>Court by court</h3>
-     <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center">${tri ? `<label class="check" title="Some sections let Tri-Level players play one level up (a 3.5 on the 4.0 line). Check your section's rules."><input type="checkbox" id="playUp" ${TR.rules.playUp ? "checked" : ""}> Players may play up a level</label>` : ""}<button class="btn small primary" id="optBtn">Optimize my line-up</button></div></div>
-     ${tri ? `<p class="muted" style="margin:0;font-size:12.5px">Tri-Level: each line is its own level (${oA.slots.map((s) => { const v = TR.lineLevel(my, s) != null ? TR.lineLevel(my, s) : TR.lineLevel(opp, s); return v != null ? s + " " + v.toFixed(1) : s; }).join(" · ")}). Players can only play the line of their NTRP${TR.rules.playUp ? ", or one level up" : ""}.</p>` : ""}
-     ${shortLv.length ? `<div class="notice err">Not enough available players for ${shortLv.join(", ")}. Check <b>Who's available</b>${TR.rules.playUp ? "" : ", or allow playing up if your section does"}.</div>` : myBad.length ? `<div class="notice err">Can't play their line: ${myBad.map((x) => `${x.s} (${x.lv.toFixed(1)} line): ${x.who.map((n) => `${esc(n)} is ${(TR.ntrpOf(my, n) || 0).toFixed(1)}`).join(", ")}`).join("; ")}. Click <b>Optimize my line-up</b> or pick another player.</div>` : ""}
+     <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center"><button class="btn small primary" id="optBtn">Optimize my line-up</button></div></div>
+     ${tri ? `<p class="muted" style="margin:0;font-size:12.5px">Tri-Level: players play their own level or one level up (${oA.slots.map((s) => { const t = TR.lineLevel(my, s) != null ? my : opp; const r = TR.lineRule(t, s); return r ? `${s}: ${r}` : s; }).join(" · ")}).</p>` : ""}
+     ${shortLv.length ? `<div class="notice err">Not enough available players for ${shortLv.join(", ")}. Check <b>Who's available</b>.</div>` : myBad.length ? `<div class="notice err">Can't play their line: ${myBad.map((x) => `${x.s} (${esc(TR.lineRule(my, x.s))}): ${x.who.map((n) => `${esc(n)} is ${(TR.ntrpOf(my, n) || 0).toFixed(1)}`).join(", ")}`).join("; ")}. Click <b>Optimize my line-up</b> or pick another player.</div>` : ""}
      <div class="legend"><span><i style="background:var(--us)"></i>${esc(dn(my))}</span><span><i style="background:var(--them)"></i>${esc(dn(opp))}</span></div>
      <div class="tbl-wrap"><table class="t mu"><tr class="hd"><th>Court</th><th>Your players</th><th></th><th style="text-align:center">Win</th><th>Their players</th></tr>
      ${oA.slots.map((s) => {
@@ -691,7 +689,7 @@ function renderMatchup(P, opp, oA) {
        const mySel = Array.from({ length: n }, (_, i) => `<select data-my="${s}" data-i="${i}" aria-label="Your ${s} player ${i + 1}">${opt(my, myNames, mine[i], used, s)}</select>`).join("");
        const thSel = editable ? Array.from({ length: n }, (_, i) => `<select data-th="${s}" data-i="${i}" aria-label="Their ${s} player ${i + 1}">${opt(opp, opNames, th[i], null, s)}</select>`).join("") : `<div class="who">${th.length ? th.map((x) => (TR.canPlay(opp, x, s) ? esc(x) : `⚠ ${esc(x)}`)).join(" &amp; ") : '<span class="muted">Unknown</span>'}</div>`;
        const lv = TR.lineLevel(my, s) != null ? TR.lineLevel(my, s) : TR.lineLevel(opp, s);
-       return `<tr><td class="court">${s}${lv != null ? `<span class="lvl" title="Tri-Level: this line is ${lv.toFixed(1)}">${lv.toFixed(1)}</span>` : ""}</td><td class="side me" data-lab="You"><div class="sel2">${mySel}</div><div class="muted num" style="font-size:11.5px;margin-top:3px">${per.a != null ? "strength " + f2(per.a) : ""}</div></td>
+       return `<tr><td class="court">${s}${lv != null ? `<span class="lvl" title="Tri-Level: ${esc(TR.lineRule(TR.lineLevel(my, s) != null ? my : opp, s))} players">${esc(TR.lineRule(TR.lineLevel(my, s) != null ? my : opp, s))}</span>` : ""}</td><td class="side me" data-lab="You"><div class="sel2">${mySel}</div><div class="muted num" style="font-size:11.5px;margin-top:3px">${per.a != null ? "strength " + f2(per.a) : ""}</div></td>
         <td class="barc"><div class="pbar" title="${pct(per.p)} for you"><i class="u" style="width:${Math.round(per.p * 100)}%"></i><i class="t" style="width:${100 - Math.round(per.p * 100)}%"></i></div></td>
         <td class="prob" style="color:${per.p >= 0.55 ? "var(--good)" : per.p <= 0.45 ? "var(--bad)" : "var(--ink)"}">${pct(per.p)}</td>
         <td class="side them" data-lab="Them"><div class="sel2">${thSel}</div><div class="muted num" style="font-size:11.5px;margin-top:3px">${per.b != null ? "strength " + f2(per.b) : ""}</div></td></tr>`;
@@ -703,7 +701,6 @@ function renderMatchup(P, opp, oA) {
   P.querySelectorAll("[data-sc]").forEach((b) => (b.onclick = () => { S.scen = b.dataset.sc; renderReport(); }));
   P.querySelectorAll("[data-my]").forEach((sel) => (sel.onchange = () => { const s = sel.dataset.my, i = +sel.dataset.i; const v = sel.value; Object.keys(S.mine).forEach((k) => (S.mine[k] = (S.mine[k] || []).map((x) => (x === v && !(k === s) ? "" : x)))); S.mine[s] = S.mine[s] || []; S.mine[s][i] = v; renderReport(); }));
   P.querySelectorAll("[data-th]").forEach((sel) => (sel.onchange = () => { const s = sel.dataset.th, i = +sel.dataset.i; S.custom[s] = S.custom[s] || []; S.custom[s][i] = sel.value; renderReport(); }));
-  const pu = $("#playUp"); if (pu) pu.onchange = () => { TR.rules.playUp = pu.checked; store.set("ss_playup", pu.checked ? "1" : null); S.mine = null; S.custom = null; render(); };
   $("#optBtn").onclick = () => { const o = TR.optimize(my, mA, availNames(my), opp, oA, cur.key === "custom" ? [{ lineup: S.custom, weight: 1 }] : sc); if (o) S.mine = o.lineup; renderReport(); };
   P.querySelectorAll("[data-av]").forEach((c) => (c.onchange = () => { const av = Object.assign({}, S.cfg.avail || {}); av[my.key] = Object.assign({}, av[my.key] || {}); if (c.checked) delete av[my.key][c.dataset.av]; else av[my.key][c.dataset.av] = false; S.mine = null; saveCfg({ avail: av }); }));
   drawLadder($("#ladder"), my, opp);
@@ -759,7 +756,7 @@ function planBrief(opp, oA) {
   const brief = {
     league: `${opp.league} ${opp.gender} ${opp.level}`, format: oA.slots.join(", "),
     lineLevels: TR.isTri(opp) ? Object.fromEntries(oA.slots.map((s) => [s, TR.lineLevel(opp, s)])) : undefined,
-    lineRule: TR.isTri(opp) ? `Tri-Level: each doubles line is its own NTRP level; players play their own level${TR.rules.playUp ? " or one level up" : " only"}.` : undefined,
+    lineRule: TR.isTri(opp) ? "Tri-Level: each doubles line has an NTRP level (D1 = team level, then half a level lower per line); players play their own level or one level up." : undefined,
     opponent: { name: opp.name, nickname: opp.nick || undefined, coreStrength: +oA.coreAvg.toFixed(3), style: oA.style, players: pl(opp, oA), pairs: oA.pairs.slice(0, 10).map((p) => ({ pair: p.a.join(" & "), wl: `${p.w}-${p.l}`, courts: p.lines, avg: p.rating && +p.rating.toFixed(3) })), scenarios: sc.map((s) => ({ label: s.label, weight: s.weight, lineup: s.lineup })), recentMatches: oA.matches.slice(-6).map((m) => ({ date: m.date, opp: m.opp, post: m.post, result: `${m.w}-${m.l}`, lines: m.lines.map((x) => `${x.line} ${x.us.join("/")} ${x.won ? "W" : "L"} ${x.score || ""}`) })) },
   };
   if (mA) {
