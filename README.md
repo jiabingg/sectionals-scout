@@ -14,6 +14,8 @@ Opponent scouting for USTA Southern California league captains. It reads team ro
 
 **Organizing the board**: once you have a few teams, the left column gets a **Show** menu (all teams, or just one league & level such as "Adult 18+ · Women 4.0"), a **Find** box and a **Group by** menu (League & level, Category, Season, or None). Groups fold up when you click their heading; each browser remembers the grouping and which groups are folded. The team dropdowns follow the same grouping.
 
+**Matchup** only offers opponents in your team's league & level (e.g. Tri-Level 18+ · Women 4.0), and the "You %" odds on the board only show for those teams. A Tri-Level team's TennisRecord page shows its flight's top level, so the app takes each team's level from the search result (or, for older Tri-Level teams, from the roster's most common NTRP).
+
 **Team categories** (admin): file teams under your own categories, like "Sectionals 2026" or "Local flight". Click **Organize** on the board, tick teams (or **Select** a whole group), type a category and click **Move to category**. To file one team, open its report and click **Set category**. Everyone sees the categories; refreshing keeps them. Once any team has a category, the board groups by category unless someone picks another grouping.
 
 There are no accounts. Anyone with the link can read the reports, add player notes and plan line-ups. "My team" and availability are remembered in each person's own browser.

@@ -81,7 +81,7 @@ async function loadState() {
   S.notes = {}; Object.entries(st.notes || {}).forEach(([player, n]) => (S.notes[slug(player)] = n));
   S.plans = st.plans || {};
   const nicks = st.nicknames || {}, cats = st.categories || {};
-  (st.teams || []).forEach((t) => { if (nicks[t.key]) t.nick = nicks[t.key]; if (cats[t.key]) t.cat = cats[t.key]; });
+  (st.teams || []).forEach((t) => { if (nicks[t.key]) t.nick = nicks[t.key]; if (cats[t.key]) t.cat = cats[t.key]; fixLevel(t); });
   if (Object.keys(teams).length) {
     S.example = false; S.teams = teams;
     let saved = {};
@@ -169,7 +169,7 @@ async function scout(hit, year, opts) {
   opts = opts || {};
   const deep = opts.deep != null ? opts.deep : $("#deepChk").checked;
   progress(`Loading team page · ${esc(hit.name)}`, 0.02);
-  const r = await runJob("/api/scout", { name: hit.name, s: hit.s || null, year, deep });
+  const r = await runJob("/api/scout", { name: hit.name, s: hit.s || null, level: hit.level || null, year, deep });
   progress(null);
   if (S.example) { S.example = false; S.teams = {}; S.cfg = { avail: {}, myKey: null, oppKey: null }; }
   await loadState();
@@ -278,6 +278,18 @@ function shown(t) { return !B.show || leagueLabel(t) === B.show; }
 const byName = (a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: "base" });
 // Default: by category once any team has one, else by league & level.
 function groupMode() { return B.group || (teamList().some((t) => t.cat) ? "cat" : "league"); }
+// Tri-Level team pages show the flight's top level; teams scouted before Dec 2026 kept that. Use the roster's most
+// common NTRP instead (ties → higher), unless the level came from a search result. Same rule as lib/scout.js.
+function fixLevel(t) {
+  if (t.searchLevel || !/tri-level/i.test(t.league || t.header || "")) return;
+  const n = {};
+  (t.roster || []).forEach((p) => { const m = String(p.ntrp || "").match(/\d\.\d/); if (m) n[m[0]] = (n[m[0]] || 0) + 1; });
+  const k = Object.keys(n).sort((a, b) => n[b] - n[a] || b.localeCompare(a))[0];
+  if (k) t.level = k;
+}
+// Same league, gender and level: the teams you could actually meet.
+function sameLevel(a, b) { return !!a && !!b && leagueLabel(a) === leagueLabel(b); }
+function levelOpps(my) { return teamList().filter((t) => t.key !== my.key && sameLevel(t, my)); }
 // "Adult 18+ · Women 4.0" (mixed leagues skip the gender).
 function leagueLabel(t) {
   const g = /mixed/i.test(t.league || "") ? "" : ({ F: "Women", M: "Men" }[t.gender] || t.gender || "");
@@ -315,7 +327,7 @@ function categories() { return [...new Set(teamList().map((t) => t.cat).filter(B
 function teamCard(t, my) {
   const A = analysis(t); const [lw, ll] = matchRec(A, false); const [pw, pl] = matchRec(A, true);
   let vs = "";
-  if (!B.org && my && t.key !== my.key && TR.slotsOf(A.fmt).length === analysis(my).slots.length) { const p = quickOdds(my, t); if (p != null) vs = `<span class="pill num" title="Projected team-match win chance with your best available lineup">You ${pct(p)}</span>`; }
+  if (!B.org && my && t.key !== my.key && sameLevel(t, my) && TR.slotsOf(A.fmt).length === analysis(my).slots.length) { const p = quickOdds(my, t); if (p != null) vs = `<span class="pill num" title="Projected team-match win chance with your best available lineup">You ${pct(p)}</span>`; }
   const mode = groupMode();
   const body = `<span class="meta">${t.key === S.cfg.myKey ? '<span class="tag mine">Mine</span>' : ""}${t.example ? '<span class="tag ex">Example</span>' : ""}${t.cat && mode !== "cat" ? `<span class="tag cat">${esc(t.cat)}</span>` : ""}<span>${esc(t.league || "")} ${esc(t.gender || "")} ${esc(t.level || "")} · ${esc(t.year)}</span></span>
       <span class="nm">${esc(dn(t))}${t.nick ? `<span class="realnm">${esc(t.name)}</span>` : ""}</span>
@@ -410,7 +422,8 @@ function setMyTeam(key) {
   S.mine = null; S.custom = null;
   S.cfg.myKey = key;
   const patch = { myKey: key };
-  if (key && S.cfg.oppKey === key) patch.oppKey = (matchupOpponent() || {}).key || null;
+  const cur = S.teams[S.cfg.oppKey];
+  if (key && (S.cfg.oppKey === key || (S.tab === "matchup" && cur && !sameLevel(cur, S.teams[key])))) { const o = matchupOpponent(); if (o) patch.oppKey = o.key; }
   saveCfg(patch);
 }
 function setOpponent(key) {
@@ -426,9 +439,10 @@ function matchupOpponent() {
   const others = teamList().filter((x) => x.key !== S.cfg.myKey);
   if (!others.length) return null;
   const last = S.teams[S.cfg.lastOppKey];
-  if (last && last.key !== S.cfg.myKey) return last;
-  if (my) { const slots = analysis(my).slots.join(); const same = others.find((x) => analysis(x).slots.join() === slots && x.level === my.level); if (same) return same; }
-  return others[0];
+  if (!my) return last && last.key !== S.cfg.myKey ? last : others[0];
+  // Matchup only compares teams at your league & level
+  if (last && last.key !== my.key && sameLevel(last, my)) return last;
+  return levelOpps(my)[0] || null;
 }
 
 const ODDS = new Map();
@@ -615,18 +629,28 @@ function patterns(t, A) {
 // "My team" and "Opponent" pickers shown at the top of the Matchup tab (handy on phones, where the team board is far above).
 function matchupPickers(opp) {
   const ts = teamList();
-  const o = (sel, skip) => teamOptions(ts.filter((t) => t.key !== skip), sel);
+  const my = S.teams[S.cfg.myKey];
+  const opps = my ? levelOpps(my) : ts;
+  const has = opps.some((t) => t.key === opp.key);
+  const oppSel = !opps.length ? `<option value="">No other ${esc(leagueLabel(my))} teams scouted</option>`
+    : (has ? "" : `<option value="" selected>— pick an opponent —</option>`) + opps.map((t) => `<option value="${esc(t.key)}" ${t.key === opp.key ? "selected" : ""}>${esc(teamLabel(t))}</option>`).join("");
   return `<div class="mupick">
-    <div class="field"><label class="eyebrow" for="muMy">My team</label><select id="muMy"><option value="">— choose your team —</option>${o(S.cfg.myKey, null)}</select></div>
-    <div class="field"><label class="eyebrow" for="muOpp">Opponent</label><select id="muOpp">${o(opp.key, S.cfg.myKey)}</select></div></div>`;
+    <div class="field"><label class="eyebrow" for="muMy">My team</label><select id="muMy"><option value="">— choose your team —</option>${teamOptions(ts, S.cfg.myKey)}</select></div>
+    <div class="field"><label class="eyebrow" for="muOpp">Opponent${my ? ` <span class="muted" style="text-transform:none;letter-spacing:0;font-weight:500">· ${esc(leagueLabel(my))}</span>` : ""}</label><select id="muOpp" ${opps.length ? "" : "disabled"}>${oppSel}</select></div></div>`;
 }
 function wirePickers(P) {
   const a = P.querySelector("#muMy"); if (a) a.onchange = () => setMyTeam(a.value || null);
-  const b = P.querySelector("#muOpp"); if (b) b.onchange = () => setOpponent(b.value);
+  const b = P.querySelector("#muOpp"); if (b) b.onchange = () => { if (b.value) setOpponent(b.value); };
 }
 function renderMatchup(P, opp, oA) {
   const my = S.teams[S.cfg.myKey];
-  if (!my || my.key === opp.key) {
+  if (my && (my.key === opp.key || !sameLevel(my, opp))) {
+    const n = levelOpps(my).length;
+    const why = my.key === opp.key ? "" : `<b>${esc(dn(opp))}</b> plays ${esc(leagueLabel(opp))}. `;
+    P.innerHTML = matchupPickers(opp) + `<div class="notice">${why}${n ? `Your team plays <b>${esc(leagueLabel(my))}</b>: pick one of the ${n} opponent${n === 1 ? "" : "s"} at your level above.` : `No other <b>${esc(leagueLabel(my))}</b> teams are scouted yet. Scout an opponent at your level to compare.`}</div>`;
+    wirePickers(P); return;
+  }
+  if (!my) {
     P.innerHTML = matchupPickers(opp) + `<div class="empty"><h2>Pick your own team</h2><p class="muted" style="margin:0">Choose your team under <b>My team</b> above (scout it first if it isn't listed). The matchup then sets your best line-up against the opponent.</p></div>`; wirePickers(P); return;
   }
   const mA = analysis(my);

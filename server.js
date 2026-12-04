@@ -138,7 +138,8 @@ function createApp(options = {}) {
     if (!name || !year) return res.status(400).json({ error: "Missing team or season." });
     if (busy()) return res.status(429).json({ error: "Other lookups are still running. Try again in a minute." });
     const job = jobs.start("scout", req.ip, async (h) => {
-      const team = await scoutTeam(fetcher, { name, year, s: b.s ? String(b.s).slice(0, 8) : null, deep: b.deep !== false }, h);
+      const level = /^\d\.\d$/.test(String(b.level || "")) ? String(b.level) : null; // from the search result
+      const team = await scoutTeam(fetcher, { name, year, s: b.s ? String(b.s).slice(0, 8) : null, deep: b.deep !== false, level }, h);
       Q.putTeam.run(team.key, team.name, team.year, team.league || "", JSON.stringify(team), team.fetchedAt);
       return { key: team.key, name: team.name, players: team.roster.length, scorecards: team.matches.length, deep: Object.keys(team.deep).length > 0 };
     });
@@ -149,7 +150,7 @@ function createApp(options = {}) {
     const running = [...jobs.map.values()].find((j) => j.kind === "refresh-all" && j.status === "running");
     if (running) return res.json(jobs.view(running));
     if (busy()) return res.status(429).json({ error: "Other lookups are still running. Try again in a minute." });
-    const teams = Q.teams.all().map((r) => { try { const t = JSON.parse(r.json); return t.example ? null : { name: t.name, year: t.year, s: t.s || null, deep: !!(t.deep && Object.keys(t.deep).length) }; } catch (e) { return null; } }).filter(Boolean);
+    const teams = Q.teams.all().map((r) => { try { const t = JSON.parse(r.json); return t.example ? null : { name: t.name, year: t.year, s: t.s || null, level: t.searchLevel || null, deep: !!(t.deep && Object.keys(t.deep).length) }; } catch (e) { return null; } }).filter(Boolean);
     if (!teams.length) return res.status(400).json({ error: "No saved teams to refresh." });
     const save = (team) => Q.putTeam.run(team.key, team.name, team.year, team.league || "", JSON.stringify(team), team.fetchedAt);
     res.json(jobs.view(jobs.start("refresh-all", req.ip, (h) => refreshAll(fetcher, teams, save, h))));
@@ -173,7 +174,8 @@ function createApp(options = {}) {
   }));
 
   app.get("/healthz", (req, res) => res.json({ ok: true }));
-  app.use(express.static(path.join(__dirname, "public"), { index: "index.html", maxAge: "1h" }));
+  // no-cache = browsers re-check (cheap 304s), so a redeploy shows up right away instead of mixing old and new files
+  app.use(express.static(path.join(__dirname, "public"), { index: "index.html", setHeaders: (res) => res.set("Cache-Control", "no-cache") }));
   app.use("/api", (req, res) => res.status(404).json({ error: "Not found" }));
 
   return { app, db, close: () => db.close() };

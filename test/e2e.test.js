@@ -53,7 +53,7 @@ async function startApp(tr, adminPassword) {
     const res = await fetch(base + p, { method: opts.method || "GET", headers: { "X-Scout": "1", ...(opts.body ? { "Content-Type": "application/json" } : {}), ...(key ? { "X-Admin-Key": key } : {}) }, body: opts.body ? JSON.stringify(opts.body) : undefined });
     const text = await res.text();
     let json = null; try { json = JSON.parse(text); } catch (e) {}
-    return { status: res.status, json, text };
+    return { status: res.status, json, text, headers: res.headers };
   };
   const wait = async (job) => { while (job.status === "running") { await new Promise((r) => setTimeout(r, 100)); job = (await call("/api/jobs/" + job.id)).json; } return job; };
   return { call, wait, stop: () => { srv.close(); close(); } };
@@ -196,5 +196,27 @@ test("team categories: admin files teams in bulk, everyone sees them, refresh ke
     assert.strictEqual((await call("/api/state")).json.categories["other-key"], undefined);
     await call("/api/teams/" + encodeURIComponent(key), { method: "DELETE" }, "pw1");
     assert.deepStrictEqual((await call("/api/state")).json.categories, {});
+  } finally { stop(); tr.srv.close(); }
+});
+
+test("team level: search level wins and survives refresh; Tri-Level falls back to roster NTRP; pages aren't cached stale", async () => {
+  const { rosterLevel } = require("../lib/scout");
+  assert.strictEqual(rosterLevel([{ ntrp: "4.0" }, { ntrp: "4.0" }, { ntrp: "3.5" }, { ntrp: "4.5" }]), "4.0");
+  assert.strictEqual(rosterLevel([{ ntrp: "3.5" }, { ntrp: "4.0" }]), "4.0"); // tie → higher
+  assert.strictEqual(rosterLevel([{ ntrp: null }]), null);
+  const tr = await mockTR();
+  const { call, wait, stop } = await startApp(tr, "");
+  try {
+    let job = await wait((await call("/api/scout", { method: "POST", body: { name: L.OUR, year: "2026", deep: false, level: "3.5" } })).json);
+    let t = (await call("/api/state")).json.teams[0];
+    assert.deepStrictEqual([t.level, t.searchLevel, t.headerLevel], ["3.5", "3.5", "4.0"]);
+    job = await wait((await call("/api/refresh-all", { method: "POST", body: {} })).json);
+    assert.strictEqual(job.status, "done", JSON.stringify(job.error));
+    t = (await call("/api/state")).json.teams[0];
+    assert.strictEqual(t.level, "3.5");
+    await wait((await call("/api/scout", { method: "POST", body: { name: L.OUR, year: "2026", deep: false, level: "<b>" } })).json);
+    assert.strictEqual((await call("/api/state")).json.teams[0].level, "4.0"); // junk ignored → header level
+    const page = await call("/app.js");
+    assert.deepStrictEqual([page.status, page.headers.get("cache-control")], [200, "no-cache"]);
   } finally { stop(); tr.srv.close(); }
 });
