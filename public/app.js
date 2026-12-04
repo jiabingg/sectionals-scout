@@ -15,6 +15,7 @@ const store = {
   set(k, v) { try { if (v == null) localStorage.removeItem(k); else localStorage.setItem(k, v); } catch (e) {} },
 };
 
+TR.rules.playUp = store.get("ss_playup") === "1"; // Tri-Level: may players play one level up? (per browser)
 
 // ---------- API ----------
 async function api(path, opts) {
@@ -81,7 +82,7 @@ async function loadState() {
   S.notes = {}; Object.entries(st.notes || {}).forEach(([player, n]) => (S.notes[slug(player)] = n));
   S.plans = st.plans || {};
   const nicks = st.nicknames || {}, cats = st.categories || {};
-  (st.teams || []).forEach((t) => { if (nicks[t.key]) t.nick = nicks[t.key]; if (cats[t.key]) t.cat = cats[t.key]; fixLevel(t); });
+  (st.teams || []).forEach((t) => { if (nicks[t.key]) t.nick = nicks[t.key]; if (cats[t.key]) t.cat = cats[t.key]; });
   if (Object.keys(teams).length) {
     S.example = false; S.teams = teams;
     let saved = {};
@@ -278,15 +279,6 @@ function shown(t) { return !B.show || leagueLabel(t) === B.show; }
 const byName = (a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: "base" });
 // Default: by category once any team has one, else by league & level.
 function groupMode() { return B.group || (teamList().some((t) => t.cat) ? "cat" : "league"); }
-// Tri-Level team pages show the flight's top level; teams scouted before Dec 2026 kept that. Use the roster's most
-// common NTRP instead (ties → higher), unless the level came from a search result. Same rule as lib/scout.js.
-function fixLevel(t) {
-  if (t.searchLevel || !/tri-level/i.test(t.league || t.header || "")) return;
-  const n = {};
-  (t.roster || []).forEach((p) => { const m = String(p.ntrp || "").match(/\d\.\d/); if (m) n[m[0]] = (n[m[0]] || 0) + 1; });
-  const k = Object.keys(n).sort((a, b) => n[b] - n[a] || b.localeCompare(a))[0];
-  if (k) t.level = k;
-}
 // Same league, gender and level: the teams you could actually meet.
 function sameLevel(a, b) { return !!a && !!b && leagueLabel(a) === leagueLabel(b); }
 function levelOpps(my) { return teamList().filter((t) => t.key !== my.key && sameLevel(t, my)); }
@@ -447,12 +439,12 @@ function matchupOpponent() {
 
 const ODDS = new Map();
 function quickOdds(my, opp) {
-  const sig = my.key + my.fetchedAt + "|" + opp.key + opp.fetchedAt + "|" + JSON.stringify(S.cfg.avail || {});
+  const sig = my.key + my.fetchedAt + "|" + opp.key + opp.fetchedAt + "|" + JSON.stringify(S.cfg.avail || {}) + "|" + (TR.rules.playUp ? 1 : 0);
   if (ODDS.has(sig)) return ODDS.get(sig);
   const mA = analysis(my), oA = analysis(opp);
   const sc = TR.scenarios(opp, oA);
   const o = TR.optimize(my, mA, availNames(my), opp, oA, sc, { restarts: 8 });
-  let p = null; if (o) { p = 0; sc.forEach((s) => (p += s.weight * TR.evalLineup(my, mA, o.lineup, opp, oA, s.lineup).team)); }
+  let p = null; if (o && o.legal) { p = 0; sc.forEach((s) => (p += s.weight * TR.evalLineup(my, mA, o.lineup, opp, oA, s.lineup).team)); }
   ODDS.set(sig, p); return p;
 }
 function availNames(my) { const a = (S.cfg.avail || {})[my.key] || {}; return my.roster.map((p) => p.name).filter((n) => a[n] !== false); }
@@ -664,7 +656,19 @@ function renderMatchup(P, opp, oA) {
   const ev = TR.evalLineup(my, mA, S.mine, opp, oA, cur.lineup);
   const weighted = sc.reduce((a, s) => a + s.weight * TR.evalLineup(my, mA, S.mine, opp, oA, s.lineup).team, 0);
   const used = new Set(Object.values(S.mine).flat());
-  const opt = (team, names, sel, usedSet) => `<option value="">—</option>` + names.map((n) => `<option value="${esc(n)}" ${n === sel ? "selected" : ""}>${esc(n)} · ${f2(TR.ratingOf(team, n))}${usedSet && usedSet.has(n) && n !== sel ? " (in line-up)" : ""}</option>`).join("");
+  // Tri-Level: each court only offers players who may play its level (a current pick that can't is kept, flagged).
+  const opt = (team, names, sel, usedSet, slot) => {
+    const lv = TR.lineLevel(team, slot), tri = lv != null;
+    return `<option value="">—</option>` + names.filter((n) => n === sel || TR.canPlay(team, n, slot)).map((n) => {
+      const nt = TR.ntrpOf(team, n), bad = !TR.canPlay(team, n, slot);
+      return `<option value="${esc(n)}" ${n === sel ? "selected" : ""}>${bad ? "⚠ " : ""}${esc(n)}${tri && nt ? " · " + nt.toFixed(1) : ""} · ${f2(TR.ratingOf(team, n))}${bad ? ` (can't play ${lv.toFixed(1)})` : ""}${usedSet && usedSet.has(n) && n !== sel ? " (in line-up)" : ""}</option>`;
+    }).join("");
+  };
+  const tri = TR.isTri(my) || TR.isTri(opp);
+  // players in the wrong line for their level (old picks, or not enough eligible players available)
+  const badLines = (team, lu) => oA.slots.map((s) => ({ s, lv: TR.lineLevel(team, s), who: (lu[s] || []).filter((n) => n && !TR.canPlay(team, n, s)) })).filter((x) => x.who.length);
+  const myBad = badLines(my, S.mine);
+  const shortLv = tri ? oA.slots.filter((s) => { const lv = TR.lineLevel(my, s); return lv != null && avail.filter((n) => TR.canPlay(my, n, s)).length < 2; }).map((s) => `${s} (${TR.lineLevel(my, s).toFixed(1)})`) : [];
   const myNames = my.roster.map((r) => r.name).sort((a, b) => (TR.ratingOf(my, b) || 0) - (TR.ratingOf(my, a) || 0));
   const opNames = opp.roster.map((r) => r.name).sort((a, b) => (TR.ratingOf(opp, b) || 0) - (TR.ratingOf(opp, a) || 0));
   const editable = cur.key === "custom";
@@ -672,30 +676,34 @@ function renderMatchup(P, opp, oA) {
   P.innerHTML = matchupPickers(opp) + `
    <div class="tiles">
      <div class="tile"><span class="eyebrow">Win chance vs ${esc(cur.label.toLowerCase())}</span><span class="v">${pct(ev.team)}</span><span class="s num">Expected courts ${ev.exp.toFixed(1)} of ${oA.slots.length}</span></div>
-     <div class="tile"><span class="eyebrow">Across their options</span><span class="v">${pct(weighted)}</span><span class="s">Most likely 60% · stacked 25% · loaded bottom 15%</span></div>
+     <div class="tile"><span class="eyebrow">Across their options</span><span class="v">${pct(weighted)}</span><span class="s">${sc.map((x) => `${esc(x.short || x.label)} ${Math.round(x.weight * 100)}%`).join(" · ").replace(/^./, (c) => c.toUpperCase())}</span></div>
      <div class="tile"><span class="eyebrow">Core strength</span><span class="v num" style="font-size:24px"><span style="color:var(--us)">${f2(mA.coreAvg)}</span> <span class="muted" style="font-size:16px">vs</span> <span style="color:var(--them)">${f2(oA.coreAvg)}</span></span><span class="s">${esc(short2(dn(my)))} vs ${esc(short2(dn(opp)))}</span></div>
    </div>
    <div class="sec"><h3>Their line-up</h3><div class="scen" role="group" aria-label="Opponent line-up">${scenList.map((s) => `<button aria-pressed="${s.key === cur.key}" data-sc="${s.key}">${esc(s.label)}</button>`).join("")}</div></div>
    <div class="sec"><div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;justify-content:space-between"><h3>Court by court</h3>
-     <div style="display:flex;gap:6px;flex-wrap:wrap"><button class="btn small primary" id="optBtn">Optimize my line-up</button></div></div>
+     <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center">${tri ? `<label class="check" title="Some sections let Tri-Level players play one level up (a 3.5 on the 4.0 line). Check your section's rules."><input type="checkbox" id="playUp" ${TR.rules.playUp ? "checked" : ""}> Players may play up a level</label>` : ""}<button class="btn small primary" id="optBtn">Optimize my line-up</button></div></div>
+     ${tri ? `<p class="muted" style="margin:0;font-size:12.5px">Tri-Level: each line is its own level (${oA.slots.map((s) => { const v = TR.lineLevel(my, s) != null ? TR.lineLevel(my, s) : TR.lineLevel(opp, s); return v != null ? s + " " + v.toFixed(1) : s; }).join(" · ")}). Players can only play the line of their NTRP${TR.rules.playUp ? ", or one level up" : ""}.</p>` : ""}
+     ${shortLv.length ? `<div class="notice err">Not enough available players for ${shortLv.join(", ")}. Check <b>Who's available</b>${TR.rules.playUp ? "" : ", or allow playing up if your section does"}.</div>` : myBad.length ? `<div class="notice err">Can't play their line: ${myBad.map((x) => `${x.s} (${x.lv.toFixed(1)} line): ${x.who.map((n) => `${esc(n)} is ${(TR.ntrpOf(my, n) || 0).toFixed(1)}`).join(", ")}`).join("; ")}. Click <b>Optimize my line-up</b> or pick another player.</div>` : ""}
      <div class="legend"><span><i style="background:var(--us)"></i>${esc(dn(my))}</span><span><i style="background:var(--them)"></i>${esc(dn(opp))}</span></div>
      <div class="tbl-wrap"><table class="t mu"><tr class="hd"><th>Court</th><th>Your players</th><th></th><th style="text-align:center">Win</th><th>Their players</th></tr>
      ${oA.slots.map((s) => {
        const per = ev.per[s]; const n = s[0] === "S" ? 1 : 2; const mine = S.mine[s] || [], th = cur.lineup[s] || [];
-       const mySel = Array.from({ length: n }, (_, i) => `<select data-my="${s}" data-i="${i}" aria-label="Your ${s} player ${i + 1}">${opt(my, myNames, mine[i], used)}</select>`).join("");
-       const thSel = editable ? Array.from({ length: n }, (_, i) => `<select data-th="${s}" data-i="${i}" aria-label="Their ${s} player ${i + 1}">${opt(opp, opNames, th[i])}</select>`).join("") : `<div class="who">${th.length ? th.map(esc).join(" &amp; ") : '<span class="muted">Unknown</span>'}</div>`;
-       return `<tr><td class="court">${s}</td><td class="side me" data-lab="You"><div class="sel2">${mySel}</div><div class="muted num" style="font-size:11.5px;margin-top:3px">${per.a != null ? "strength " + f2(per.a) : ""}</div></td>
+       const mySel = Array.from({ length: n }, (_, i) => `<select data-my="${s}" data-i="${i}" aria-label="Your ${s} player ${i + 1}">${opt(my, myNames, mine[i], used, s)}</select>`).join("");
+       const thSel = editable ? Array.from({ length: n }, (_, i) => `<select data-th="${s}" data-i="${i}" aria-label="Their ${s} player ${i + 1}">${opt(opp, opNames, th[i], null, s)}</select>`).join("") : `<div class="who">${th.length ? th.map((x) => (TR.canPlay(opp, x, s) ? esc(x) : `⚠ ${esc(x)}`)).join(" &amp; ") : '<span class="muted">Unknown</span>'}</div>`;
+       const lv = TR.lineLevel(my, s) != null ? TR.lineLevel(my, s) : TR.lineLevel(opp, s);
+       return `<tr><td class="court">${s}${lv != null ? `<span class="lvl" title="Tri-Level: this line is ${lv.toFixed(1)}">${lv.toFixed(1)}</span>` : ""}</td><td class="side me" data-lab="You"><div class="sel2">${mySel}</div><div class="muted num" style="font-size:11.5px;margin-top:3px">${per.a != null ? "strength " + f2(per.a) : ""}</div></td>
         <td class="barc"><div class="pbar" title="${pct(per.p)} for you"><i class="u" style="width:${Math.round(per.p * 100)}%"></i><i class="t" style="width:${100 - Math.round(per.p * 100)}%"></i></div></td>
         <td class="prob" style="color:${per.p >= 0.55 ? "var(--good)" : per.p <= 0.45 ? "var(--bad)" : "var(--ink)"}">${pct(per.p)}</td>
         <td class="side them" data-lab="Them"><div class="sel2">${thSel}</div><div class="muted num" style="font-size:11.5px;margin-top:3px">${per.b != null ? "strength " + f2(per.b) : ""}</div></td></tr>`;
      }).join("")}</table></div>
      <p class="muted" style="margin:0;font-size:12.5px;max-width:80ch">Win chance per court comes from the rating gap (0.10 ≈ 68%, 0.20 ≈ 82%). Doubles strength is the pair average, nudged by how the pair has done together; a player with no singles on record gives up a little at singles. The optimizer maximizes the chance of winning the team match, so it will sometimes concede one court to win the others.</p></div>
-   <div class="sec"><h3>Who's available</h3><div class="avail">${my.roster.map((r) => `<label class="${myAv[r.name] === false ? "off" : ""}"><input type="checkbox" data-av="${esc(r.name)}" ${myAv[r.name] === false ? "" : "checked"}> ${esc(r.name)} <span class="muted num">${f2(TR.ratingOf(my, r.name))}</span></label>`).join("")}</div></div>
+   <div class="sec"><h3>Who's available</h3><div class="avail">${my.roster.map((r) => `<label class="${myAv[r.name] === false ? "off" : ""}"><input type="checkbox" data-av="${esc(r.name)}" ${myAv[r.name] === false ? "" : "checked"}> ${esc(r.name)} <span class="muted num">${TR.isTri(my) && TR.ntrpOf(my, r.name) ? TR.ntrpOf(my, r.name).toFixed(1) + " · " : ""}${f2(TR.ratingOf(my, r.name))}</span></label>`).join("")}</div></div>
    <div class="sec"><h3>Strength ladder</h3><div class="legend"><span><i style="background:var(--us)"></i>${esc(dn(my))}</span><span><i style="background:var(--them)"></i>${esc(dn(opp))}</span></div><div class="chart" id="ladder"></div></div>`;
   wirePickers(P);
   P.querySelectorAll("[data-sc]").forEach((b) => (b.onclick = () => { S.scen = b.dataset.sc; renderReport(); }));
   P.querySelectorAll("[data-my]").forEach((sel) => (sel.onchange = () => { const s = sel.dataset.my, i = +sel.dataset.i; const v = sel.value; Object.keys(S.mine).forEach((k) => (S.mine[k] = (S.mine[k] || []).map((x) => (x === v && !(k === s) ? "" : x)))); S.mine[s] = S.mine[s] || []; S.mine[s][i] = v; renderReport(); }));
   P.querySelectorAll("[data-th]").forEach((sel) => (sel.onchange = () => { const s = sel.dataset.th, i = +sel.dataset.i; S.custom[s] = S.custom[s] || []; S.custom[s][i] = sel.value; renderReport(); }));
+  const pu = $("#playUp"); if (pu) pu.onchange = () => { TR.rules.playUp = pu.checked; store.set("ss_playup", pu.checked ? "1" : null); S.mine = null; S.custom = null; render(); };
   $("#optBtn").onclick = () => { const o = TR.optimize(my, mA, availNames(my), opp, oA, cur.key === "custom" ? [{ lineup: S.custom, weight: 1 }] : sc); if (o) S.mine = o.lineup; renderReport(); };
   P.querySelectorAll("[data-av]").forEach((c) => (c.onchange = () => { const av = Object.assign({}, S.cfg.avail || {}); av[my.key] = Object.assign({}, av[my.key] || {}); if (c.checked) delete av[my.key][c.dataset.av]; else av[my.key][c.dataset.av] = false; S.mine = null; saveCfg({ avail: av }); }));
   drawLadder($("#ladder"), my, opp);
@@ -750,6 +758,8 @@ function planBrief(opp, oA) {
   const pl = (t, A) => Object.values(A.players).filter((p) => !p.offRoster).map((p) => { const d = (t.deep || {})[p.name] || {}; return { name: p.name, ntrp: p.ntrp + (d.ntrpType || ""), dyn: p.rating != null ? +p.rating.toFixed(3) : null, here: `${p.w}-${p.l}`, singles: `${p.sw}-${p.sl}`, courts: Object.fromEntries(Object.entries(p.lines).map(([k, v]) => [k, `${v.w}-${v.l}`])), tb3: d.tb3 || null, postseason: d.post || null, note: (S.notes[slug(p.name)] || {}).text || undefined }; });
   const brief = {
     league: `${opp.league} ${opp.gender} ${opp.level}`, format: oA.slots.join(", "),
+    lineLevels: TR.isTri(opp) ? Object.fromEntries(oA.slots.map((s) => [s, TR.lineLevel(opp, s)])) : undefined,
+    lineRule: TR.isTri(opp) ? `Tri-Level: each doubles line is its own NTRP level; players play their own level${TR.rules.playUp ? " or one level up" : " only"}.` : undefined,
     opponent: { name: opp.name, nickname: opp.nick || undefined, coreStrength: +oA.coreAvg.toFixed(3), style: oA.style, players: pl(opp, oA), pairs: oA.pairs.slice(0, 10).map((p) => ({ pair: p.a.join(" & "), wl: `${p.w}-${p.l}`, courts: p.lines, avg: p.rating && +p.rating.toFixed(3) })), scenarios: sc.map((s) => ({ label: s.label, weight: s.weight, lineup: s.lineup })), recentMatches: oA.matches.slice(-6).map((m) => ({ date: m.date, opp: m.opp, post: m.post, result: `${m.w}-${m.l}`, lines: m.lines.map((x) => `${x.line} ${x.us.join("/")} ${x.won ? "W" : "L"} ${x.score || ""}`) })) },
   };
   if (mA) {

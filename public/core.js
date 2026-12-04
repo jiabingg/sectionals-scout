@@ -22,6 +22,34 @@ TR.slotsOf = (fmt) => {
   const s = []; for (let i = 1; i <= fmt.singles; i++) s.push("S" + i); for (let i = 1; i <= fmt.doubles; i++) s.push("D" + i); return s;
 };
 
+// ---------- Tri-Level line levels ----------
+// Each doubles line is its own NTRP level; D1 = the team's level, then half a level lower per line
+// (4.5 team: D1 4.5, D2 4.0, D3 3.5; 4.0 team: D1 4.0, D2 3.5, D3 3.0). A player plays the line of their own
+// level; with TR.rules.playUp they may also play one level higher (some sections allow it).
+TR.rules = { playUp: false };
+TR.isTri = (team) => /tri-level/i.test(((team && team.league) || "") + " " + ((team && team.header) || ""));
+TR.lineLevel = (team, slot) => {
+  if (!slot || slot[0] !== "D" || !TR.isTri(team)) return null;
+  const top = parseFloat(team.level), i = parseInt(slot.slice(1), 10) - 1;
+  if (!(top > 0) || !(i >= 0)) return null;
+  return Math.round((top - 0.5 * i) * 10) / 10;
+};
+TR.ntrpOf = (team, name) => {
+  const p = (team.roster || []).find((r) => r.name === name);
+  const d = team.deep && team.deep[name];
+  const m = String((p && p.ntrp) || (d && d.ntrp) || "").match(/\d\.\d/);
+  return m ? +m[0] : null;
+};
+// Unknown NTRP (e.g. a sub missing from the roster) isn't blocked.
+TR.canPlay = (team, name, slot) => {
+  const lv = TR.lineLevel(team, slot);
+  if (lv == null || !name) return true;
+  const n = TR.ntrpOf(team, name);
+  if (n == null) return true;
+  return Math.abs(n - lv) < 1e-6 || (TR.rules.playUp && Math.abs(lv - 0.5 - n) < 1e-6);
+};
+TR.lineupOk = (team, lineup) => Object.entries(lineup || {}).every(([s, who]) => (who || []).every((n) => TR.canPlay(team, n, s)));
+
 // Normalize each team match from the team's own perspective
 TR.norm = (s) => String(s || "").toLowerCase().replace(/\s+/g, " ").trim();
 TR.teamLines = (team) => {
@@ -122,13 +150,15 @@ TR.predict = (team, A) => {
     else A.pairs.forEach((pr) => { const c = pr.lines[s]; if (c) cand.push({ slot: s, who: pr.a, score: pr.wt * (c / pr.n) }); });
   });
   cand.sort((a, b) => b.score - a.score);
+  for (let i = cand.length - 1; i >= 0; i--) if (!cand[i].who.every((n) => TR.canPlay(team, n, cand[i].slot))) cand.splice(i, 1); // Tri-Level line levels
   const used = new Set(), out = {};
   cand.forEach((c) => { if (out[c.slot] || c.who.some((n) => used.has(n))) return; out[c.slot] = c.who; c.who.forEach((n) => used.add(n)); });
   // fill holes with best remaining by rating
   const pool = Object.values(A.players).filter((p) => !used.has(p.name) && p.rating != null && !p.offRoster).sort((a, b) => b.rating - a.rating);
   A.slots.forEach((s) => {
     if (out[s]) return;
-    const need = s[0] === "S" ? 1 : 2; const pick = pool.splice(0, need).map((p) => p.name);
+    const need = s[0] === "S" ? 1 : 2; const pick = [];
+    for (let i = 0; i < pool.length && pick.length < need; i++) if (TR.canPlay(team, pool[i].name, s)) { pick.push(pool[i].name); pool.splice(i--, 1); }
     if (pick.length === need) out[s] = pick;
   });
   // confidence per slot
@@ -164,10 +194,23 @@ TR.scenarios = (team, A) => {
     dbl.forEach((s, i) => { if (prs[i]) out[s] = prs[i]; });
     return out;
   };
+  if (TR.isTri(team)) {
+    // Lines are fixed by level, so "stacked top"/"loaded bottom" don't apply: compare history with their best pair at each level.
+    const pool = Object.values(A.players).filter((p) => p.rating != null).sort((a, b) => b.rating - a.rating);
+    const used = new Set(), best = {};
+    A.slots.forEach((s) => {
+      const pick = pool.filter((p) => !used.has(p.name) && TR.canPlay(team, p.name, s)).slice(0, s[0] === "S" ? 1 : 2).map((p) => p.name);
+      if (pick.length) { best[s] = pick; pick.forEach((n) => used.add(n)); }
+    });
+    return [
+      { key: "pred", label: "Most likely (history)", short: "most likely", lineup: pred.lineup, conf: pred.conf, weight: 0.65 },
+      { key: "best", label: "Best at each level", short: "best at each level", lineup: best, weight: 0.35 },
+    ];
+  }
   return [
-    { key: "pred", label: "Most likely (history)", lineup: pred.lineup, conf: pred.conf, weight: 0.6 },
-    { key: "stack", label: "Stacked top", lineup: build("top"), weight: 0.25 },
-    { key: "bottom", label: "Loaded bottom", lineup: build("bottom"), weight: 0.15 },
+    { key: "pred", label: "Most likely (history)", short: "most likely", lineup: pred.lineup, conf: pred.conf, weight: 0.6 },
+    { key: "stack", label: "Stacked top", short: "stacked", lineup: build("top"), weight: 0.25 },
+    { key: "bottom", label: "Loaded bottom", short: "loaded bottom", lineup: build("bottom"), weight: 0.15 },
   ];
 };
 
@@ -229,18 +272,28 @@ TR.optimize = (my, myA, availNames, opp, oppA, scen, opts) => {
   const pool = availNames.filter((n) => TR.ratingOf(my, n) != null);
   if (pool.length < units.length) return null;
   const toLineup = (arr) => { const out = {}; units.forEach((s, i) => { (out[s] = out[s] || []).push(arr[i]); }); return out; };
+  // Illegal line-ups score below -1, worse the more rules they break, so the swap search walks toward a legal one.
+  const violations = (arr) => {
+    const lu = toLineup(arr); let v = 0;
+    for (const s of slots) { if (s[0] === "D" && !TR.legalPair(my, myA.fmt, lu[s], genders)) v++; (lu[s] || []).forEach((n) => { if (!TR.canPlay(my, n, s)) v++; }); }
+    return v;
+  };
   const score = (arr) => {
+    const v = violations(arr); if (v) return -1 - v;
     const lu = toLineup(arr);
-    for (const s of slots) if (s[0] === "D" && !TR.legalPair(my, myA.fmt, lu[s], genders)) return -1;
     let t = 0, e = 0;
     scen.forEach((sc) => { const r = TR.evalLineup(my, myA, lu, opp, oppA, sc.lineup); t += sc.weight * r.team; e += sc.weight * r.exp; });
     return t + 0.02 * e;
   };
-  let best = null, bestS = -2;
+  let best = null, bestS = -Infinity;
   const restarts = opts.restarts || 60;
   for (let r = 0; r < restarts; r++) {
     let arr = pool.slice().sort(() => Math.random() - 0.5);
-    if (r === 0) arr = pool.slice().sort((a, b) => TR.ratingOf(my, b) - TR.ratingOf(my, a));
+    if (r === 0) { // best eligible player for each spot, top line down
+      const left = pool.slice().sort((a, b) => TR.ratingOf(my, b) - TR.ratingOf(my, a)); arr = [];
+      units.forEach((s) => { const k = left.findIndex((n) => TR.canPlay(my, n, s)); arr.push(left.splice(k >= 0 ? k : 0, 1)[0]); });
+      arr = arr.concat(left);
+    }
     let cur = score(arr.slice(0, units.length).concat(arr.slice(units.length)));
     let improved = true, guard = 0;
     while (improved && guard++ < 60) {
@@ -256,6 +309,6 @@ TR.optimize = (my, myA, availNames, opp, oppA, scen, opts) => {
   }
   const lineup = toLineup(best);
   slots.forEach((s) => { if (lineup[s] && lineup[s].length === 2) lineup[s].sort((a, b) => TR.ratingOf(my, b) - TR.ratingOf(my, a)); });
-  return { lineup, score: bestS, bench: best.slice(units.length) };
+  return { lineup, score: bestS, legal: bestS > -1, bench: best.slice(units.length) };
 };
 

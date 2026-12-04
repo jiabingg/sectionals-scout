@@ -199,11 +199,7 @@ test("team categories: admin files teams in bulk, everyone sees them, refresh ke
   } finally { stop(); tr.srv.close(); }
 });
 
-test("team level: search level wins and survives refresh; Tri-Level falls back to roster NTRP; pages aren't cached stale", async () => {
-  const { rosterLevel } = require("../lib/scout");
-  assert.strictEqual(rosterLevel([{ ntrp: "4.0" }, { ntrp: "4.0" }, { ntrp: "3.5" }, { ntrp: "4.5" }]), "4.0");
-  assert.strictEqual(rosterLevel([{ ntrp: "3.5" }, { ntrp: "4.0" }]), "4.0"); // tie → higher
-  assert.strictEqual(rosterLevel([{ ntrp: null }]), null);
+test("team level: search level wins and survives refresh; pages aren't cached stale", async () => {
   const tr = await mockTR();
   const { call, wait, stop } = await startApp(tr, "");
   try {
