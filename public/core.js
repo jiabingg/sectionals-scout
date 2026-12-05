@@ -24,7 +24,11 @@ TR.slotsOf = (fmt) => {
 
 // ---------- sectionals eligibility ----------
 TR.MIN_MATCHES = 2; // a player needs at least 2 local matches for the team to play at sectionals
-TR.eligible = (A, name) => !!(A && A.players[name] && A.players[name].eligible);
+// TR.rules.allowIneligible (a checkbox, off by default): let roster players with fewer than 2 matches into line-ups anyway.
+// p.eligible stays the real sectionals rule (used for the "Not eligible" tags); TR.usable / TR.eligible = may be put in a line-up.
+TR.rules = { allowIneligible: false };
+TR.usable = (p) => !!(p && !p.offRoster && (p.eligible || TR.rules.allowIneligible));
+TR.eligible = (A, name) => TR.usable(A && A.players[name]);
 
 // ---------- Tri-Level line levels ----------
 // Each doubles line has a level; D1 = the team's level, then half a level lower per line
@@ -174,7 +178,7 @@ TR.predict = (team, A) => {
   const used = new Set(), out = {};
   cand.forEach((c) => { if (out[c.slot] || c.who.some((n) => used.has(n))) return; out[c.slot] = c.who; c.who.forEach((n) => used.add(n)); });
   // fill holes with best remaining by rating
-  const pool = Object.values(A.players).filter((p) => !used.has(p.name) && p.rating != null && p.eligible).sort((a, b) => b.rating - a.rating);
+  const pool = Object.values(A.players).filter((p) => !used.has(p.name) && p.rating != null && TR.usable(p)).sort((a, b) => b.rating - a.rating);
   A.slots.forEach((s) => {
     if (out[s]) return;
     const need = s[0] === "S" ? 1 : 2; const pick = [];
@@ -195,7 +199,7 @@ TR.predict = (team, A) => {
 TR.scenarios = (team, A) => {
   A = A || TR.analyze(team);
   const pred = TR.predict(team, A);
-  const pool0 = Object.values(A.players).filter((p) => p.rating != null && p.eligible).sort((a, b) => b.rating - a.rating);
+  const pool0 = Object.values(A.players).filter((p) => p.rating != null && TR.usable(p)).sort((a, b) => b.rating - a.rating);
   const build = (order) => {
     const used = new Set(), out = {};
     const singlesFirst = A.slots.filter((s) => s[0] === "S");
@@ -215,7 +219,7 @@ TR.scenarios = (team, A) => {
   };
   if (TR.isTri(team)) {
     // Lines are fixed by level, so "stacked top"/"loaded bottom" don't apply: compare history with their best pair at each level.
-    const pool = Object.values(A.players).filter((p) => p.rating != null && p.eligible).sort((a, b) => b.rating - a.rating);
+    const pool = Object.values(A.players).filter((p) => p.rating != null && TR.usable(p)).sort((a, b) => b.rating - a.rating);
     const used = new Set(), best = {};
     A.slots.forEach((s) => {
       const pick = pool.filter((p) => !used.has(p.name) && TR.canPlay(team, p.name, s)).slice(0, s[0] === "S" ? 1 : 2).map((p) => p.name);

@@ -86,3 +86,22 @@ test("defaults count toward the 2 matches (Kiana Lua case: roster local 0-0, fou
   t.matches = [card("d1", 1)];
   assert.strictEqual(TR.analyze(t).players[k.name].eligible, false);
 });
+
+test("Allow not-eligible players checkbox: off by default; on lets roster players with <2 matches into line-ups", () => {
+  const a = team("A", 4.5, 4.3), b = team("B", 4.5, 4.2);
+  a.roster[0].localD = "1-0"; a.roster[0].rating = 5.5; // a strong 4.5 with only one match
+  const A = TR.analyze(a);
+  const n = a.roster[0].name;
+  assert.strictEqual(TR.rules.allowIneligible, false);
+  assert.strictEqual(A.players[n].eligible, false);
+  assert.strictEqual(TR.eligible(A, n), false);
+  const used = (lu) => Object.values(lu).flat();
+  assert.ok(!used(TR.predict(a, A).lineup).includes(n));
+  try {
+    TR.rules.allowIneligible = true;
+    assert.strictEqual(A.players[n].eligible, false); // still tagged not eligible
+    assert.strictEqual(TR.eligible(A, n), true);      // but may be picked
+    const o = TR.optimize(a, A, a.roster.map((r) => r.name), b, TR.analyze(b), TR.scenarios(b), { restarts: 4 });
+    assert.ok(used(o.lineup).includes(n)); // top-rated, so the optimizer takes her
+  } finally { TR.rules.allowIneligible = false; }
+});

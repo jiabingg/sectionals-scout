@@ -216,3 +216,24 @@ test("team level: search level wins and survives refresh; pages aren't cached st
     assert.deepStrictEqual([page.status, page.headers.get("cache-control")], [200, "no-cache"]);
   } finally { stop(); tr.srv.close(); }
 });
+
+test("refresh one team: only that team is re-loaded, needs admin, keeps s tag", async () => {
+  const tr = await mockTR({ late: true });
+  const { call, wait, stop } = await startApp(tr, "pw1");
+  try {
+    const a = await wait((await call("/api/scout", { method: "POST", body: { name: L.OUR, year: "2026", deep: false } }, "pw1")).json);
+    const b = await wait((await call("/api/scout", { method: "POST", body: { name: L.OUR, year: "2026", s: "2", deep: false } }, "pw1")).json);
+    assert.strictEqual(a.result.scorecards, 1);
+    const url = "/api/teams/" + encodeURIComponent(a.result.key) + "/refresh";
+    assert.strictEqual((await call(url, { method: "POST", body: {} })).status, 403);
+    assert.strictEqual((await call("/api/teams/nope/refresh", { method: "POST", body: {} }, "pw1")).status, 404);
+    const stamp = (k) => call("/api/state").then((r) => r.json.teams.find((t) => t.key === k).fetchedAt);
+    const bBefore = await stamp(b.result.key);
+    tr.st.late = false;
+    const j = await wait((await call(url, { method: "POST", body: {} }, "pw1")).json);
+    assert.strictEqual(j.status, "done", JSON.stringify(j.error));
+    assert.deepStrictEqual([j.result.key, j.result.scorecards], [a.result.key, 3]);
+    assert.strictEqual(await stamp(b.result.key), bBefore); // the s=2 twin wasn't touched
+    assert.strictEqual((await call("/api/state")).json.teams.length, 2);
+  } finally { stop(); tr.srv.close(); }
+});

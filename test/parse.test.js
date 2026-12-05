@@ -69,3 +69,31 @@ test("player stats", () => {
   assert.strictEqual(s.avgOpp, 3.7768);
   assert.deepStrictEqual(s.gps, { s1: 4.48, s2: 4.87, s3: 2.25, tot: 4.32 });
 });
+
+// Live case (Dec 4 2026): Bako - LLW - Team Rodriguez, 2026 Tri-Level 4.0, mid 295352. Team Holliday (HOME) defaulted D1,
+// so the home cell is a line of dashes. The parser used to take "first cell with players" as home, put Rodriguez's D1 pair
+// on the home side, drop the court, and score a 2-1 win as 1-1 (record 6-2 instead of 7-2).
+test("scorecard: home side defaulted a court — visitors stay visitors", () => {
+  const html = F.matchPage({
+    header: "2026 Tri-Level", date: "08/16/2026", type: "Local Match", home: "Team Holliday 3.0/3.5/4.0", visit: "Bako - LLW - Team Rodriguez",
+    lines: [
+      { line: "Doubles #1", home: [], visit: [["Sheridan Hadaway", 3.73], ["Natalie Chene", 4.04]], score: "6-0 6-0", winner: "visit" },
+      { line: "Doubles #2", home: [["Michelle Pisano", 3.18], ["Rhonda Slegers", 3.37]], visit: [["Lauren Huynh", 3.46], ["Jessie Blackwell", 3.42]], score: "6-1 6-1", winner: "visit" },
+      { line: "Doubles #3", home: [["Marri Tillema", 3.1], ["Suzanne Tevelde", 2.9]], visit: [["Brenda Kettler", 2.77], ["Cindy Goodmon", 2.8]], score: "6-3 6-3", winner: "home" },
+    ],
+  }).replace('<td class="padding10"></td><td></td><td></td>', '<td class="padding10">----------------------------------------</td><td></td><td></td>');
+  const m = P.parseMatch(html);
+  const d1 = m.lines[0];
+  assert.deepStrictEqual(d1.home, []);
+  assert.deepStrictEqual(d1.visit, ["Sheridan Hadaway", "Natalie Chene"]);
+  assert.strictEqual(d1.winner, "visit");
+  assert.ok(P.matchComplete(m));
+  // and the analytics count it as a 2-1 team win, with the default credited to both players
+  const TR = new Function(require("fs").readFileSync(require("path").join(__dirname, "..", "public", "core.js"), "utf8") + "\nreturn TR;")();
+  const team = { name: "Bako - LLW - Team Rodriguez", league: "Tri-Level 18+", header: "Tri-Level 18+ So California F 4.0", level: "4.0",
+    roster: [{ name: "Sheridan Hadaway", ntrp: "4.0", localD: "1-0" }, { name: "Natalie Chene", ntrp: "4.0", localD: "4-1" }], matches: [{ ...m, mid: "295352" }] };
+  const A = TR.analyze(team);
+  assert.deepStrictEqual([A.matches[0].w, A.matches[0].l], [2, 1]);
+  assert.strictEqual(A.players["Sheridan Hadaway"].matches, 1);
+  assert.strictEqual(A.players["Sheridan Hadaway"].defaults, 1);
+});

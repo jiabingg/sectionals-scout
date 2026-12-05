@@ -53,6 +53,14 @@ async function runJob(path, body) {
   const y = new Date().getFullYear(), sel = $("#yearSel");
   sel.innerHTML = [y + 1, y, y - 1, y - 2, y - 3].map((v) => `<option ${v === y ? "selected" : ""}>${v}</option>`).join("");
 })();
+TR.rules.allowIneligible = store.get("ss_allow_dq") === "1"; // per browser, off by default
+function setAllowIneligible(on) {
+  TR.rules.allowIneligible = !!on;
+  store.set("ss_allow_dq", on ? "1" : null);
+  S.mine = null; // re-optimize with the new pool
+  render();
+}
+document.addEventListener("change", (e) => { if (e.target && e.target.matches && e.target.matches("[data-allowdq]")) setAllowIneligible(e.target.checked); });
 async function boot() {
   try { ME = await api("/api/me"); } catch (e) { return fatal(e); }
   applyRole();
@@ -192,6 +200,21 @@ async function refreshAllTeams() {
     await loadState();
     const fails = r.failed.length ? ` Couldn't refresh: ${r.failed.map((f) => `<b>${esc(f.name)}</b> (${esc(f.error)})`).join(", ")}.` : "";
     showMsg(`Refreshed ${r.ok.length} team${r.ok.length === 1 ? "" : "s"} from TennisRecord.${fails}`, r.failed.length ? "err" : "ok");
+  } catch (e) { progress(null); showMsg(explain(e), "err"); }
+  finally { S.busy = false; }
+}
+
+// Re-scouts just the open team.
+async function refreshTeam(t) {
+  if (S.busy) return;
+  S.busy = true;
+  try {
+    progress(`Refreshing ${esc(dn(t))} from TennisRecord…`, 0.01);
+    const r = await runJob("/api/teams/" + encodeURIComponent(t.key) + "/refresh", {});
+    progress(null);
+    S.mine = null; S.custom = null;
+    await loadState();
+    showMsg(`Refreshed <b>${esc(dn(t))}</b>: ${r.players} players, ${r.scorecards} scorecards${r.deep ? ", player deep scan" : ""}.`, "ok");
   } catch (e) { progress(null); showMsg(explain(e), "err"); }
   finally { S.busy = false; }
 }
@@ -437,7 +460,7 @@ function matchupOpponent() {
 
 const ODDS = new Map();
 function quickOdds(my, opp) {
-  const sig = my.key + my.fetchedAt + "|" + opp.key + opp.fetchedAt + "|" + JSON.stringify(S.cfg.avail || {});
+  const sig = my.key + my.fetchedAt + "|" + opp.key + opp.fetchedAt + "|" + JSON.stringify(S.cfg.avail || {}) + "|" + (TR.rules.allowIneligible ? 1 : 0);
   if (ODDS.has(sig)) return ODDS.get(sig);
   const mA = analysis(my), oA = analysis(opp);
   const sc = TR.scenarios(opp, oA);
@@ -447,6 +470,8 @@ function quickOdds(my, opp) {
 }
 // Available AND eligible (2+ local matches) players of my team.
 function availNames(my) { const a = (S.cfg.avail || {})[my.key] || {}, A = analysis(my); return my.roster.map((p) => p.name).filter((n) => a[n] !== false && TR.eligible(A, n)); }
+// "Allow not-eligible players" checkbox (Roster and Matchup tabs share one per-browser setting).
+const allowBox = (id) => `<label class="allowdq" title="Off (default): players with fewer than ${TR.MIN_MATCHES} local matches never appear in a line-up. On: they can be picked and used by the optimizer and predictions, still tagged Not eligible."><input type="checkbox" id="${id}" data-allowdq ${TR.rules.allowIneligible ? "checked" : ""}> Allow not-eligible players in line-ups</label>`;
 const dqTag = (p) => `<span class="tag dq" title="Played ${p.matches} local match${p.matches === 1 ? "" : "es"} for this team; ${TR.MIN_MATCHES} needed to play at sectionals">Not eligible · ${p.matches}</span>`;
 
 function renderReport() {
@@ -468,7 +493,7 @@ function renderReport() {
       <form id="nickForm" class="nickform" hidden><input type="text" id="nickInput" maxlength="40" placeholder="${esc(t.name)}" aria-label="Team nickname" value="${esc(t.nick || "")}"><button class="btn small primary" type="submit">Save</button><button class="btn small" type="button" id="nickCancel">Cancel</button></form>
       <form id="catForm" class="nickform" hidden><input type="text" id="catInput" list="catList" maxlength="40" placeholder="Category, e.g. Sectionals 2026" aria-label="Team category" value="${esc(t.cat || "")}"><button class="btn small primary" type="submit">Save</button><button class="btn small" type="button" id="catCancel">Cancel</button></form>
       <div class="legend" style="margin-top:6px">${t.cat ? `<span class="tag cat" title="Category">${esc(t.cat)}</span>` : ""}<span class="pill">${esc(t.league || "")} ${esc(t.gender || "")} ${esc(t.level || "")}</span><span class="pill num">${t.roster.length} players</span><span class="pill num">${A.nMatches} scorecards</span><span class="muted">Updated ${new Date(t.fetchedAt).toLocaleDateString()}</span></div></div>
-      <div class="acts">${!t.example && isAdmin() ? `<button class="btn small" id="refreshBtn" title="Re-load every scouted team from TennisRecord. Takes a few minutes per team; it keeps running if you close the page.">Refresh all teams</button>` : ""}
+      <div class="acts">${!t.example && isAdmin() ? `<button class="btn small" id="refreshOneBtn" title="Re-load only this team from TennisRecord (about a minute)">Refresh this team</button><button class="btn small" id="refreshBtn" title="Re-load every scouted team from TennisRecord. Takes a few minutes per team; it keeps running if you close the page.">Refresh all teams</button>` : ""}
         ${isAdmin() || t.example ? `<button class="btn small" id="nickBtn" title="Give this team a short name everyone sees (leave blank to use the TennisRecord name)">${t.nick ? "Edit nickname" : "Add nickname"}</button>` : ""}
         ${!t.example && isAdmin() ? `<button class="btn small" id="catBtn" title="File this team under a category on the board (leave blank to remove)">${t.cat ? "Change category" : "Set category"}</button>` : ""}
         ${isMine ? "" : `<button class="btn small" id="mineBtn">This is my team</button>`}
@@ -477,6 +502,7 @@ function renderReport() {
     <div class="panel" id="panel"></div>`;
   el.querySelectorAll("[data-tab]").forEach((b) => (b.onclick = () => { S.tab = b.dataset.tab; renderReport(); }));
   const rb = $("#refreshBtn"); if (rb) rb.onclick = refreshAllTeams;
+  const r1 = $("#refreshOneBtn"); if (r1) r1.onclick = () => refreshTeam(t);
   const mb = $("#mineBtn"); if (mb) mb.onclick = () => setMyTeam(t.key);
   const dbt = $("#delBtn"); if (dbt) dbt.onclick = () => confirmDelete(t, dbt);
   wireNickname(t);
@@ -531,21 +557,21 @@ function insights(t, A) {
     out.push(["Playoffs", `${postL.length / A.slots.length >= 1 ? Math.round(postL.length / A.slots.length) : postL.length} postseason scorecards on record. ${changed.length ? "New faces at " + changed.join(", ") + " once the playoffs started." : "Mostly the same line-up they used in local play."}`]);
   }
   if (lv && lv < 6) {
-    const hot = Object.values(A.players).filter((p) => p.rating != null && p.rating >= lv - 0.02 && p.eligible).sort((a, b) => b.rating - a.rating);
+    const hot = Object.values(A.players).filter((p) => p.rating != null && p.rating >= lv - 0.02 && TR.usable(p)).sort((a, b) => b.rating - a.rating);
     if (hot.length) out.push(["Ratings", `${hot.length} player${hot.length > 1 ? "s" : ""} at or above the ${t.level} line: ${hot.slice(0, 4).map((p) => esc(p.name) + " " + f2(p.rating)).join(", ")}. Expect them on the top courts.`]);
   }
   const selfR = Object.entries(t.deep || {}).filter(([, d]) => d.ntrpType === "S").map(([n]) => n);
   if (selfR.length) out.push(["Unknowns", `Self-rated (S): ${selfR.map(esc).join(", ")}. Their ratings have little match data behind them.`]);
   const dq = Object.values(A.players).filter((p) => !p.offRoster && !p.eligible).sort((a, b) => (b.rating || 0) - (a.rating || 0));
-  if (dq.length) out.push(["Not eligible", `${dq.slice(0, 6).map((p) => esc(p.name) + (p.rating != null ? " (" + f2(p.rating) + ")" : "")).join(", ")}${dq.length > 6 ? ` and ${dq.length - 6} more` : ""}: fewer than ${TR.MIN_MATCHES} local matches, so they can't play at sectionals. Left out of the line-ups.`]);
+  if (dq.length) out.push(["Not eligible", `${dq.slice(0, 6).map((p) => esc(p.name) + (p.rating != null ? " (" + f2(p.rating) + ")" : "")).join(", ")}${dq.length > 6 ? ` and ${dq.length - 6} more` : ""}: fewer than ${TR.MIN_MATCHES} local matches, so they can't play at sectionals. ${TR.rules.allowIneligible ? "Still allowed in line-ups (setting is on)." : "Left out of the line-ups."}`]);
   const closeW = A.lines.filter((x) => x.close && x.won === true).length, closeL = A.lines.filter((x) => x.close && x.won === false).length;
   if (closeW + closeL >= 4) out.push(["Close sets", `They are ${closeW}-${closeL} in courts that went to a third set or a tight set (7-5, 7-6).`]);
   return out;
 }
 function overview(t, A, lw, ll, pw, pl) {
   const pred = TR.predict(t, A);
-  const strongest = Object.values(A.players).filter((p) => p.eligible && p.rating != null).sort((a, b) => b.rating - a.rating);
-  const used = Object.values(A.players).filter((p) => p.eligible && p.rating != null).sort((a, b) => a.rating - b.rating);
+  const strongest = Object.values(A.players).filter((p) => TR.usable(p) && p.rating != null).sort((a, b) => b.rating - a.rating);
+  const used = Object.values(A.players).filter((p) => TR.usable(p) && p.rating != null).sort((a, b) => a.rating - b.rating);
   return `<div class="tiles">
     <div class="tile"><span class="eyebrow">Core strength</span><span class="v">${f2(A.coreAvg)}</span><span class="s">Avg dynamic rating of top ${A.fmt.singles + A.fmt.doubles * 2}</span></div>
     <div class="tile"><span class="eyebrow">Local record</span><span class="v">${lw}-${ll}</span><span class="s">Team matches</span></div>
@@ -553,7 +579,7 @@ function overview(t, A, lw, ll, pw, pl) {
     <div class="tile"><span class="eyebrow">Line-up shape</span><span class="v" style="font-size:22px">${esc(A.style)}</span><span class="s">From pair ratings by court</span></div></div>
   <div class="two">
     <div class="sec"><h3>Most likely line-up</h3><div class="card"><table class="lu">${lineupRows(t, pred.lineup, pred.conf)}</table></div>
-      <p class="muted" style="margin:0;font-size:12.5px">Built from their scorecards, with recent matches and postseason matches counted more heavily. Only players with ${TR.MIN_MATCHES}+ local matches.</p></div>
+      <p class="muted" style="margin:0;font-size:12.5px">Built from their scorecards, with recent matches and postseason matches counted more heavily. ${TR.rules.allowIneligible ? "Not-eligible players allowed (setting is on)." : `Only players with ${TR.MIN_MATCHES}+ local matches.`}</p></div>
     <div class="sec"><h3>What stands out</h3><ul class="insights">${insights(t, A).map(([k, v]) => `<li><b class="k">${k}</b><span>${v}</span></li>`).join("") || '<li><span class="muted">Not enough scorecards yet.</span></li>'}</ul></div>
   </div>
   <div class="two">
@@ -571,7 +597,8 @@ function renderRoster(P, t, A) {
   const rows = t.roster.map((r) => ({ r, p: A.players[r.name], d: (t.deep || {})[r.name] || {} })).sort((a, b) => (b.p.rating || 0) - (a.p.rating || 0));
   const lo = Math.min(...rows.map((x) => x.p.rating || 9)) - 0.05, hi = Math.max(...rows.map((x) => x.p.rating || 0)) + 0.05;
   P.innerHTML = `<div class="sec"><h3>Roster & ratings</h3>
-   ${(() => { const dq = rows.filter((x) => !x.p.eligible); return dq.length ? `<div class="notice">${dq.length} player${dq.length === 1 ? " has" : "s have"} fewer than ${TR.MIN_MATCHES} local matches and can't play at sectionals: ${dq.map((x) => esc(x.r.name)).join(", ")}. They're left out of every line-up.</div>` : ""; })()}
+   ${(() => { const dq = rows.filter((x) => !x.p.eligible); return dq.length ? `<div class="notice">${dq.length} player${dq.length === 1 ? " has" : "s have"} fewer than ${TR.MIN_MATCHES} local matches and can't play at sectionals: ${dq.map((x) => esc(x.r.name)).join(", ")}. ${TR.rules.allowIneligible ? "They're still allowed in line-ups because the setting below is on." : "They're left out of every line-up."}</div>` : ""; })()}
+   ${allowBox("allowDqR")}
    <p class="muted" style="margin:0;max-width:75ch">NTRP is the USTA year-end level (C computer, S self, A appeal). Dynamic is TennisRecord's estimate of the hidden USTA dynamic rating${Object.keys(t.deep || {}).length ? ", to four decimals from the player deep scan" : ""}. ${lv && lv < 6 ? `A dynamic rating above ${t.level} means the player is playing like the next level up.` : ""}</p>
    <div class="tbl-wrap"><table class="t"><tr><th>Player</th><th>NTRP</th><th>Dynamic</th><th></th><th title="Local matches for this team, defaults included (${TR.MIN_MATCHES} needed for sectionals)">Matches</th><th>Season W-L</th><th>Here S</th><th>Here D</th><th>Courts</th><th>3rd-set TB</th><th>Post</th><th>Your notes</th></tr>
    ${rows.map(({ r, p, d }) => {
@@ -664,7 +691,8 @@ function renderMatchup(P, opp, oA) {
     const TA = analysis(team);
     return `<option value="">—</option>` + names.filter((n) => n === sel || (TR.eligible(TA, n) && TR.canPlay(team, n, slot))).map((n) => {
       const nt = TR.ntrpOf(team, n), dq = !TR.eligible(TA, n), bad = dq || !TR.canPlay(team, n, slot);
-      return `<option value="${esc(n)}" ${n === sel ? "selected" : ""}>${bad ? "⚠ " : ""}${esc(n)}${tri && nt ? " · " + nt.toFixed(1) : ""} · ${f2(TR.ratingOf(team, n))}${dq ? " (not eligible)" : bad ? ` (can't play ${slot}: ${esc(TR.lineRule(team, slot))})` : ""}${usedSet && usedSet.has(n) && n !== sel ? " (in line-up)" : ""}</option>`;
+      const soft = !dq && TA.players[n] && !TA.players[n].eligible; // not eligible, but allowed by the setting
+      return `<option value="${esc(n)}" ${n === sel ? "selected" : ""}>${bad ? "⚠ " : ""}${esc(n)}${tri && nt ? " · " + nt.toFixed(1) : ""} · ${f2(TR.ratingOf(team, n))}${dq ? " (not eligible)" : bad ? ` (can't play ${slot}: ${esc(TR.lineRule(team, slot))})` : ""}${soft && !bad ? " (not eligible)" : ""}${usedSet && usedSet.has(n) && n !== sel ? " (in line-up)" : ""}</option>`;
     }).join("");
   };
   const tri = TR.isTri(my) || TR.isTri(opp);
@@ -685,9 +713,10 @@ function renderMatchup(P, opp, oA) {
    </div>
    <div class="sec"><h3>Their line-up</h3><div class="scen" role="group" aria-label="Opponent line-up">${scenList.map((s) => `<button aria-pressed="${s.key === cur.key}" data-sc="${s.key}">${esc(s.label)}</button>`).join("")}</div></div>
    <div class="sec"><div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;justify-content:space-between"><h3>Court by court</h3>
-     <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center"><button class="btn small primary" id="optBtn">Optimize my line-up</button></div></div>
+     <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center">${allowBox("allowDqM")}<button class="btn small primary" id="optBtn">Optimize my line-up</button></div></div>
      ${tri ? `<p class="muted" style="margin:0;font-size:12.5px">Tri-Level: players play their own level or one level up (${oA.slots.map((s) => { const t = TR.lineLevel(my, s) != null ? my : opp; const r = TR.lineRule(t, s); return r ? `${s}: ${r}` : s; }).join(" · ")}).</p>` : ""}
-     ${(() => { const need = oA.slots.reduce((a, x) => a + (x[0] === "S" ? 1 : 2), 0); return avail.length < need ? `<div class="notice err">Only ${avail.length} of your players are available and eligible (${TR.MIN_MATCHES}+ local matches); a full line-up needs ${need}.</div>` : ""; })()}
+     ${(() => { const need = oA.slots.reduce((a, x) => a + (x[0] === "S" ? 1 : 2), 0); return avail.length < need ? `<div class="notice err">Only ${avail.length} of your players are available${TR.rules.allowIneligible ? "" : ` and eligible (${TR.MIN_MATCHES}+ local matches)`}; a full line-up needs ${need}.</div>` : ""; })()}
+     ${(() => { const soft = Object.values(S.mine).flat().filter((n) => n && mA.players[n] && !mA.players[n].eligible && TR.eligible(mA, n)); return soft.length ? `<div class="notice">In your line-up but not eligible for sectionals (fewer than ${TR.MIN_MATCHES} local matches): ${soft.map(esc).join(", ")}. Allowed because <b>Allow not-eligible players</b> is on.</div>` : ""; })()}
      ${myDq.length ? `<div class="notice err">Not eligible (fewer than ${TR.MIN_MATCHES} local matches): ${myDq.map(esc).join(", ")}. Click <b>Optimize my line-up</b> or pick another player.</div>` : ""}
      ${shortLv.length ? `<div class="notice err">Not enough available players for ${shortLv.join(", ")}. Check <b>Who's available</b>.</div>` : myBad.length ? `<div class="notice err">Can't play their line: ${myBad.map((x) => `${x.s} (${esc(TR.lineRule(my, x.s))}): ${x.who.map((n) => `${esc(n)} is ${(TR.ntrpOf(my, n) || 0).toFixed(1)}`).join(", ")}`).join("; ")}. Click <b>Optimize my line-up</b> or pick another player.</div>` : ""}
      <div class="legend"><span><i style="background:var(--us)"></i>${esc(dn(my))}</span><span><i style="background:var(--them)"></i>${esc(dn(opp))}</span></div>
@@ -703,7 +732,7 @@ function renderMatchup(P, opp, oA) {
         <td class="side them" data-lab="Them"><div class="sel2">${thSel}</div><div class="muted num" style="font-size:11.5px;margin-top:3px">${per.b != null ? "strength " + f2(per.b) : ""}</div></td></tr>`;
      }).join("")}</table></div>
      <p class="muted" style="margin:0;font-size:12.5px;max-width:80ch">Win chance per court comes from the rating gap (0.10 ≈ 68%, 0.20 ≈ 82%). Doubles strength is the pair average, nudged by how the pair has done together; a player with no singles on record gives up a little at singles. The optimizer maximizes the chance of winning the team match, so it will sometimes concede one court to win the others.</p></div>
-   <div class="sec"><h3>Who's available</h3><div class="avail">${my.roster.map((r) => !TR.eligible(mA, r.name) ? `<label class="off dq" title="${mA.players[r.name].matches} local match${mA.players[r.name].matches === 1 ? "" : "es"}; ${TR.MIN_MATCHES} needed for sectionals"><input type="checkbox" disabled> ${esc(r.name)} <span class="muted">not eligible</span></label>` : `<label class="${myAv[r.name] === false ? "off" : ""}"><input type="checkbox" data-av="${esc(r.name)}" ${myAv[r.name] === false ? "" : "checked"}> ${esc(r.name)} <span class="muted num">${TR.isTri(my) && TR.ntrpOf(my, r.name) ? TR.ntrpOf(my, r.name).toFixed(1) + " · " : ""}${f2(TR.ratingOf(my, r.name))}</span></label>`).join("")}</div></div>
+   <div class="sec"><h3>Who's available</h3><div class="avail">${my.roster.map((r) => !TR.eligible(mA, r.name) ? `<label class="off dq" title="${mA.players[r.name].matches} local match${mA.players[r.name].matches === 1 ? "" : "es"}; ${TR.MIN_MATCHES} needed for sectionals"><input type="checkbox" disabled> ${esc(r.name)} <span class="muted">not eligible</span></label>` : `<label class="${myAv[r.name] === false ? "off" : ""}"><input type="checkbox" data-av="${esc(r.name)}" ${myAv[r.name] === false ? "" : "checked"}> ${esc(r.name)}${mA.players[r.name] && !mA.players[r.name].eligible ? ' <span class="tag dq" title="Fewer than ' + TR.MIN_MATCHES + ' local matches; allowed by the setting">not eligible</span>' : ""} <span class="muted num">${TR.isTri(my) && TR.ntrpOf(my, r.name) ? TR.ntrpOf(my, r.name).toFixed(1) + " · " : ""}${f2(TR.ratingOf(my, r.name))}</span></label>`).join("")}</div></div>
    <div class="sec"><h3>Strength ladder</h3><div class="legend"><span><i style="background:var(--us)"></i>${esc(dn(my))}</span><span><i style="background:var(--them)"></i>${esc(dn(opp))}</span></div><div class="chart" id="ladder"></div></div>`;
   wirePickers(P);
   P.querySelectorAll("[data-sc]").forEach((b) => (b.onclick = () => { S.scen = b.dataset.sc; renderReport(); }));
@@ -760,10 +789,10 @@ function md(src) {
 function planBrief(opp, oA) {
   const my = S.teams[S.cfg.myKey]; const mA = my && my.key !== opp.key ? analysis(my) : null;
   const sc = TR.scenarios(opp, oA);
-  const pl = (t, A) => Object.values(A.players).filter((p) => p.eligible).map((p) => { const d = (t.deep || {})[p.name] || {}; return { name: p.name, ntrp: p.ntrp + (d.ntrpType || ""), dyn: p.rating != null ? +p.rating.toFixed(3) : null, here: `${p.w}-${p.l}`, singles: `${p.sw}-${p.sl}`, courts: Object.fromEntries(Object.entries(p.lines).map(([k, v]) => [k, `${v.w}-${v.l}`])), tb3: d.tb3 || null, postseason: d.post || null, note: (S.notes[slug(p.name)] || {}).text || undefined }; });
+  const pl = (t, A) => Object.values(A.players).filter((p) => TR.usable(p)).map((p) => { const d = (t.deep || {})[p.name] || {}; return { name: p.name, ntrp: p.ntrp + (d.ntrpType || ""), dyn: p.rating != null ? +p.rating.toFixed(3) : null, here: `${p.w}-${p.l}`, singles: `${p.sw}-${p.sl}`, courts: Object.fromEntries(Object.entries(p.lines).map(([k, v]) => [k, `${v.w}-${v.l}`])), tb3: d.tb3 || null, postseason: d.post || null, note: (S.notes[slug(p.name)] || {}).text || undefined }; });
   const brief = {
     league: `${opp.league} ${opp.gender} ${opp.level}`, format: oA.slots.join(", "),
-    eligibility: `Only players with ${TR.MIN_MATCHES}+ local matches for their team may play at sectionals; the player lists below are eligible players only.`,
+    eligibility: TR.rules.allowIneligible ? `Sectionals rule: ${TR.MIN_MATCHES}+ local matches for their team. The captain chose to allow not-eligible players in line-ups anyway, so the player lists below include them (see opponentNotEligible).` : `Only players with ${TR.MIN_MATCHES}+ local matches for their team may play at sectionals; the player lists below are eligible players only.`,
     opponentNotEligible: Object.values(oA.players).filter((p) => !p.offRoster && !p.eligible).map((p) => p.name),
     lineLevels: TR.isTri(opp) ? Object.fromEntries(oA.slots.map((s) => [s, TR.lineLevel(opp, s)])) : undefined,
     lineRule: TR.isTri(opp) ? "Tri-Level: each doubles line has an NTRP level (D1 = team level, then half a level lower per line); players play their own level or one level up." : undefined,

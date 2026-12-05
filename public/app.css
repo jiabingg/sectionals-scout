@@ -226,3 +226,8 @@ body{margin:0}
 .tag.dq{background:var(--bad,#b3261e);color:#fff;text-transform:none;letter-spacing:0;font-weight:600;white-space:nowrap}
 tr.dqrow td{color:var(--ink3)}
 tr.dqrow td:first-child{color:var(--ink2)}
+
+/* "Allow not-eligible players in line-ups" checkbox (Roster + Matchup) */
+.allowdq { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--ink2); cursor: pointer; user-select: none; }
+.allowdq input { margin: 0; }
+.sec > .allowdq { margin: 2px 0 4px; }

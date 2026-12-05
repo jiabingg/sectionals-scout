@@ -145,6 +145,20 @@ function createApp(options = {}) {
     });
     res.json(jobs.view(job));
   });
+  // Refresh one saved team (same season, s tag, search level and deep-scan setting as when it was scouted).
+  app.post("/api/teams/:key/refresh", adminOnly, (req, res) => {
+    const row = Q.teams.all().find((r) => r.key === req.params.key);
+    let t = null; try { t = row && JSON.parse(row.json); } catch (e) {}
+    if (!t || t.example) return res.status(404).json({ error: "That team isn't saved any more. Search for it again." });
+    if (busy()) return res.status(429).json({ error: "Other lookups are still running. Try again in a minute." });
+    const job = jobs.start("refresh", req.ip, async (h) => {
+      const team = await scoutTeam(fetcher, { name: t.name, year: t.year, s: t.s || null, deep: !!(t.deep && Object.keys(t.deep).length), level: t.searchLevel || null }, h);
+      Q.putTeam.run(team.key, team.name, team.year, team.league || "", JSON.stringify(team), team.fetchedAt);
+      if (team.key !== row.key) { Q.delTeam.run(row.key); } // key unchanged in practice; never leave a stale twin
+      return { key: team.key, name: team.name, players: team.roster.length, scorecards: team.matches.length, deep: Object.keys(team.deep).length > 0 };
+    });
+    res.json(jobs.view(job));
+  });
   // Refresh every saved team from TennisRecord in one background job (keeps running if the page is closed).
   app.post("/api/refresh-all", adminOnly, (req, res) => {
     const running = [...jobs.map.values()].find((j) => j.kind === "refresh-all" && j.status === "running");

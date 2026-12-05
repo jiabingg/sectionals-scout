@@ -8,6 +8,8 @@ Opponent scouting for USTA Southern California league captains. It reads team ro
 - **Lineup patterns** (who plays where, partnerships, match log)
 - **Game plan** written by Claude (optional, needs your Anthropic API key)
 
+**Refresh this team** (admin, on a team's report) re-loads just that team from TennisRecord (about a minute), with the same season, search level and deep-scan setting it was scouted with.
+
 **Refresh all teams** (admin, on any team's report) re-loads every scouted team from TennisRecord in one go, so new results show up everywhere. It runs on the server, a few minutes per team, and keeps going if you close the page. Unplayed matches ("0-0" on TennisRecord) are skipped, and a scorecard is only cached for good once every court has a result.
 
 **Team nicknames** (admin): on a team's report, **Add nickname** gives it a short name that everyone sees in place of the TennisRecord name (the real name still shows underneath). Refreshing keeps it; clear the box to remove it.
@@ -16,7 +18,7 @@ Opponent scouting for USTA Southern California league captains. It reads team ro
 
 **Matchup** only offers opponents in your team's league & level (e.g. Tri-Level 18+ · Women 4.0), and the "You %" odds on the board only show for those teams. **Tri-Level** line-ups follow the line levels: D1 is the team's level, D2 half a level lower, D3 a full level lower, and players play their own level or one level up. On a 4.5 team: D1 = 4.5s or 4.0s, D2 = 4.0s or 3.5s, D3 = 3.5s only (a 4.0 team: 4.0/3.5, 3.5/3.0, 3.0 only). This applies to your optimized line-up, the opponent's predicted line-ups, and the court pickers.
 
-**Sectionals eligibility**: a player needs at least 2 local matches for the team (defaults count) to play at sectionals. The count is the higher of TennisRecord's local record on the roster and the local scorecards the app has loaded (TennisRecord's local record leaves defaults out; scorecards include them). Players short of 2 are marked **Not eligible** on the Roster tab and listed on the Scouting report, and they're left out of every line-up: the most-likely and other opponent line-ups, your optimized line-up, the Matchup pickers and Who's available.
+**Sectionals eligibility**: a player needs at least 2 local matches for the team (defaults count) to play at sectionals. The count is the higher of TennisRecord's local record on the roster and the local scorecards the app has loaded (TennisRecord's local record leaves defaults out; scorecards include them). Players short of 2 are marked **Not eligible** on the Roster tab and listed on the Scouting report, and they're left out of every line-up: the most-likely and other opponent line-ups, your optimized line-up, the Matchup pickers and Who's available. To use them anyway, tick **Allow not-eligible players in line-ups** (Roster or Matchup tab; off by default, remembered per browser). They then appear in every line-up and picker, still tagged **Not eligible**.
 
 **Team categories** (admin): file teams under your own categories, like "Sectionals 2026" or "Local flight". Click **Organize** on the board, tick teams (or **Select** a whole group), type a category and click **Move to category**. To file one team, open its report and click **Set category**. Everyone sees the categories; refreshing keeps them. Once any team has a category, the board groups by category unless someone picks another grouping.
 
