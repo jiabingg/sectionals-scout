@@ -56,6 +56,17 @@ Other hosts (Render, Fly.io) work the same way with the Dockerfile: mount a pers
 
 Set `ANTHROPIC_API_KEY` (console.anthropic.com) to turn on the Game plan tab. Usage is billed to that key; each plan is one request. Only admins (people with the admin password) can write plans; everyone can read saved ones. The model is set by `ANTHROPIC_MODEL`.
 
+## Adding teams: the browser helper
+
+TennisRecord answers real browsers, not servers, so adding and refreshing teams runs through a small Chrome/Edge helper on the admin's computer (viewing needs nothing):
+
+1. On the site, open **Set up this computer** and download the helper. Extract it to a folder you'll keep.
+2. `chrome://extensions` (or `edge://extensions`) → turn on **Developer mode** → **Load unpacked** → pick that folder.
+
+It opens one TennisRecord tab in the background, reads only team search, team, scorecard and player pages, one per second, and closes the tab 3 minutes after the last read. If TennisRecord wants to check the browser, it brings the tab forward for you and waits. The download is tied to the address it came from: if the site moves to a new address, download it again.
+
+If extensions are blocked, **Can't install it?** in the same box has a bookmark and a copy-and-paste way.
+
 ## Being a good guest on TennisRecord
 
 TennisRecord's robots.txt allows crawling, but it's a small, slow site. This app:
@@ -69,7 +80,7 @@ Setting `ADMIN_PASSWORD` keeps strangers who find the link from running lookups.
 
 - **"unable to open database file"** on Railway: add `RAILWAY_RUN_UID=0` and check the volume is mounted at `/data`.
 - **Search or scout fails with a parse message**: TennisRecord changed its page layout. The parsers are in `lib/parse.js`, and `test/fixtures/pages.js` mirrors the markup they expect.
-- **"asking this server to verify it's a browser"**: TennisRecord is showing its bot check to the server. The app doesn't try to get around it; use **Add pages by hand** (under the search box): open each page in your own browser, Ctrl+A, Ctrl+C, paste it on the site. Saved reports keep working.
+- **"TennisRecord doesn't answer this site's server"**: TennisRecord shows a browser check to servers. Scout doesn't try to get around it. Install the helper (below) on a computer and lookups go through that person's own browser.
 - **"took longer than 90 s"**: TennisRecord is slow or down. Try again later, or raise `REQUEST_TIMEOUT_MS`.
 - **Works on your PC but not online**: some sites block cloud-provider addresses.
 
@@ -80,6 +91,9 @@ server.js           Express app: API, admin password, jobs
 lib/parse.js        TennisRecord HTML parsers
 lib/scout.js        search + scout pipelines, job runner
 lib/import.js       reports from pages pasted or saved by hand (no fetching)
+helper/             the Chrome/Edge helper; lib/helper.js zips it, locked to this site's address
+public/live.js      search, the add/refresh queue, reading TennisRecord through the browser
+public/grab.js      bookmark fallback, runs in a TennisRecord tab
 lib/fetcher.js      polite HTTP client with caching
 lib/plan.js         Claude API call for game plans
 lib/db.js           SQLite schema

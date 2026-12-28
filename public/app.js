@@ -8,7 +8,7 @@ const short = (n) => { const p = String(n).trim().split(/\s+/); return p.length 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 const S = { teams: {}, cfg: { myKey: null, oppKey: null, avail: {} }, notes: {}, plans: {}, tab: "overview", scen: "pred", custom: null, mine: null, example: false, busy: false };
-let ME = null, currentJob = null, lastHits = null;
+let ME = null, currentJob = null;
 const isAdmin = () => !!ME && ME.admin;
 const store = {
   get(k) { try { return localStorage.getItem(k); } catch (e) { return null; } },
@@ -34,12 +34,13 @@ async function api(path, opts) {
 }
 
 // Runs a server job (search or scout) and reports its progress until it finishes.
-async function runJob(path, body) {
+async function runJob(path, body, say) {
+  say = say || ((text, frac) => progress(esc(text), frac));
   let j = await api(path, { method: "POST", body });
   currentJob = j.id;
   try {
     while (j.status === "running") {
-      progress(esc(j.message || "Working…"), j.progress);
+      say(j.message || "Working…", j.progress);
       await sleep(1500);
       j = await api("/api/jobs/" + j.id);
     }
@@ -129,7 +130,7 @@ async function saveCfg(patch) {
 function explain(e) {
   const c = e && e.code;
   if (c === "user_cancel") return "Stopped. Anything already saved is still on the board.";
-  if (c === "blocked") { $("#impBox").open = true; return esc(e.message) + " You can still add teams with <b>Add pages by hand</b> above."; }
+  if (c === "blocked") { $("#setupBox").open = true; return "TennisRecord doesn’t answer this site’s server. Set up this computer once (steps above) and Scout looks teams up through your browser instead. Saved reports are unchanged."; }
   return esc((e && e.message) || "Something interrupted the lookup. Try again in a moment.");
 }
 function showMsg(html, kind) { $("#msg").innerHTML = html ? `<div class="notice ${kind || ""}" style="margin-top:10px">${html}</div>` : ""; }
@@ -139,40 +140,6 @@ function progress(text, frac) {
   st.hidden = false; $("#statusText").innerHTML = text + ` <button class="btn small" id="stopBtn" type="button" style="margin-left:8px">Stop</button>`;
   $("#statusBar").style.width = Math.round((frac || 0) * 100) + "%";
   $("#stopBtn").onclick = () => { if (currentJob) api("/api/jobs/" + currentJob + "/cancel", { method: "POST", body: {} }).catch(() => {}); };
-}
-
-// ---------- search ----------
-$("#searchForm").addEventListener("submit", async (ev) => {
-  ev.preventDefault();
-  const q = $("#teamInput").value.trim(); const year = $("#yearSel").value; const league = $("#leagueSel").value;
-  if (!q || S.busy) return;
-  $("#results").innerHTML = ""; showMsg("");
-  S.busy = true; $("#searchBtn").disabled = true;
-  try {
-    const r = await runJob("/api/search", { q, year, league });
-    progress(null);
-    const hits = r.teams || [];
-    if (!hits.length) showMsg(`No ${esc(year)} ${esc(ME.section)} teams match “${esc(q)}”. Try a shorter piece of the name (a club or captain), another league type, or another season.`);
-    else if (hits.length === 1) await scout(hits[0], year);
-    else {
-      showHits(hits, year);
-      if (r.truncated) showMsg(`TennisRecord only lists the first ${hits.length} teams for “${esc(q)}”. If yours isn’t below, type more of the name or pick a league type.`);
-    }
-  } catch (e) { progress(null); showMsg(explain(e), "err"); }
-  finally { S.busy = false; $("#searchBtn").disabled = false; }
-});
-
-function showHits(hits, year) {
-  lastHits = { hits, year };
-  const info = (h) => [h.type, h.gender && h.level ? h.gender + " " + h.level : h.level].filter(Boolean).join(" · ");
-  $("#results").innerHTML = `<span class="eyebrow" style="align-self:center">${hits.length} teams · pick one</span>` + hits.slice(0, 100).map((h, i) => `<button type="button" data-i="${i}">${esc(h.name)} <span class="muted">${esc(info(h))}</span></button>`).join("");
-  $("#results").querySelectorAll("button").forEach((b) => (b.onclick = async () => {
-    if (S.busy) return;
-    S.busy = true; showMsg("");
-    try { await scout(hits[+b.dataset.i], year); $("#results").innerHTML = ""; }
-    catch (e) { showMsg(explain(e), "err"); }
-    finally { S.busy = false; progress(null); }
-  }));
 }
 
 // ---------- add pages by hand (pasted or saved from the person's own browser) ----------
@@ -210,7 +177,7 @@ function fromMhtml(txt) {
 async function importRaw(list) {
   if (!isAdmin() || !list.length) return;
   if (S.busy) return impSay([{ status: "error", detail: "Still working on the last one. Paste again in a moment." }]);
-  S.busy = true; $("#impBox").open = true;
+  S.busy = true; $("#setupBox").open = true; $("#impBox").open = true;
   try {
     const pages = list.map((x) => slimPage(x.raw, x.label)).sort((a, b) => /Schedule/.test(b.html) - /Schedule/.test(a.html)); // team pages go first
     const results = [];
@@ -275,25 +242,9 @@ function renderImport(t) {
   });
 })();
 
-// ---------- scout ----------
-async function scout(hit, year, opts) {
-  opts = opts || {};
-  const deep = opts.deep != null ? opts.deep : $("#deepChk").checked;
-  progress(`Loading team page · ${esc(hit.name)}`, 0.02);
-  const r = await runJob("/api/scout", { name: hit.name, s: hit.s || null, level: hit.level || null, year, deep });
-  progress(null);
-  if (S.example) { S.example = false; S.teams = {}; S.cfg = { avail: {}, myKey: null, oppKey: null }; }
-  await loadState();
-  const amMine = opts.asMine || S.cfg.myKey === r.key;
-  await saveCfg(amMine ? { myKey: r.key } : { oppKey: r.key });
-  if (!amMine) { S.tab = "overview"; S.custom = null; S.mine = null; }
-  showMsg(`Scouted <b>${esc(r.name)}</b>: ${r.players} players, ${r.scorecards} scorecards${r.deep ? ", player deep scan" : ""}.`, "ok");
-  render();
-}
-
-
-// Re-scouts every saved team in one server job, then reloads the board.
+// Without a browser link the server still does "refresh all" as one job; with one, teams go through the queue (live.js).
 async function refreshAllTeams() {
+  if (live()) return refreshSeason();
   if (S.busy) return;
   S.busy = true;
   try {
@@ -304,21 +255,6 @@ async function refreshAllTeams() {
     await loadState();
     const fails = r.failed.length ? ` Couldn't refresh: ${r.failed.map((f) => `<b>${esc(f.name)}</b> (${esc(f.error)})`).join(", ")}.` : "";
     showMsg(`Refreshed ${r.ok.length} team${r.ok.length === 1 ? "" : "s"} from TennisRecord.${fails}`, r.failed.length ? "err" : "ok");
-  } catch (e) { progress(null); showMsg(explain(e), "err"); }
-  finally { S.busy = false; }
-}
-
-// Re-scouts just the open team.
-async function refreshTeam(t) {
-  if (S.busy) return;
-  S.busy = true;
-  try {
-    progress(`Refreshing ${esc(dn(t))} from TennisRecord…`, 0.01);
-    const r = await runJob("/api/teams/" + encodeURIComponent(t.key) + "/refresh", {});
-    progress(null);
-    S.mine = null; S.custom = null;
-    await loadState();
-    showMsg(`Refreshed <b>${esc(dn(t))}</b>: ${r.players} players, ${r.scorecards} scorecards${r.deep ? ", player deep scan" : ""}.`, "ok");
   } catch (e) { progress(null); showMsg(explain(e), "err"); }
   finally { S.busy = false; }
 }
@@ -597,8 +533,8 @@ function renderReport() {
     <div class="hdr"><div style="min-width:0"><div class="eyebrow">${esc(t.flight || t.header || "")}</div><h2 id="teamTitle">${esc(dn(t))}</h2>${t.nick ? `<div class="realnm">${esc(t.name)}</div>` : ""}
       <form id="nickForm" class="nickform" hidden><input type="text" id="nickInput" maxlength="40" placeholder="${esc(t.name)}" aria-label="Team nickname" value="${esc(t.nick || "")}"><button class="btn small primary" type="submit">Save</button><button class="btn small" type="button" id="nickCancel">Cancel</button></form>
       <form id="catForm" class="nickform" hidden><input type="text" id="catInput" list="catList" maxlength="40" placeholder="Category, e.g. Sectionals 2026" aria-label="Team category" value="${esc(t.cat || "")}"><button class="btn small primary" type="submit">Save</button><button class="btn small" type="button" id="catCancel">Cancel</button></form>
-      <div class="legend" style="margin-top:6px">${t.cat ? `<span class="tag cat" title="Category">${esc(t.cat)}</span>` : ""}<span class="pill">${esc(t.league || "")} ${esc(t.gender || "")} ${esc(t.level || "")}</span><span class="pill num">${t.roster.length} players</span><span class="pill num">${A.nMatches} scorecards</span><span class="muted">Updated ${new Date(t.fetchedAt).toLocaleDateString()}</span></div></div>
-      <div class="acts">${!t.example && isAdmin() ? `<button class="btn small" id="refreshOneBtn" title="Re-load only this team from TennisRecord (about a minute)">Refresh this team</button><button class="btn small" id="refreshBtn" title="Re-load every scouted team from TennisRecord. Takes a few minutes per team; it keeps running if you close the page.">Refresh all teams</button>` : ""}
+      <div class="legend" style="margin-top:6px">${t.cat ? `<span class="tag cat" title="Category">${esc(t.cat)}</span>` : ""}<span class="pill">${esc(t.league || "")} ${esc(t.gender || "")} ${esc(t.level || "")}</span><span class="pill num">${t.roster.length} players</span><span class="pill num">${A.nMatches} scorecards</span><span class="muted">Updated ${new Date(t.fetchedAt).toLocaleDateString()}</span></div>${peersHtml(t)}</div>
+      <div class="acts">${!t.example && isAdmin() ? `<button class="btn small" id="refreshOneBtn" title="Read new results and changed ratings for this team">Refresh this team</button><button class="btn small" id="refreshBtn" title="Read new results and changed ratings for every team this season. Keep this page open.">Refresh all teams</button>` : ""}
         ${isAdmin() || t.example ? `<button class="btn small" id="nickBtn" title="Give this team a short name everyone sees (leave blank to use the TennisRecord name)">${t.nick ? "Edit nickname" : "Add nickname"}</button>` : ""}
         ${!t.example && isAdmin() ? `<button class="btn small" id="catBtn" title="File this team under a category on the board (leave blank to remove)">${t.cat ? "Change category" : "Set category"}</button>` : ""}
         ${isMine ? "" : `<button class="btn small" id="mineBtn">This is my team</button>`}
@@ -610,6 +546,7 @@ function renderReport() {
   const r1 = $("#refreshOneBtn"); if (r1) r1.onclick = () => refreshTeam(t);
   const mb = $("#mineBtn"); if (mb) mb.onclick = () => setMyTeam(t.key);
   const dbt = $("#delBtn"); if (dbt) dbt.onclick = () => confirmDelete(t, dbt);
+  wirePeers(t);
   wireNickname(t);
   wireCategory(t);
   const P = $("#panel");
@@ -627,8 +564,8 @@ function confirmDelete(t, btn) {
 function emptyState() {
   if (!isAdmin()) return `<div class="empty"><div class="eyebrow">Nothing scouted yet</div><h2>No reports yet</h2><p class="muted" style="margin:0">Your team admin scouts opponents on TennisRecord. Reports show up here as soon as they do.</p></div>`;
   return `<div class="empty"><div class="eyebrow">Get started</div><h2>Scout your first opponent</h2>
-  <ol><li>Type part of an opponent's team name above and press <b>Find team</b>. The server reads TennisRecord for you (its search takes 20–30 seconds).</li>
-  <li>It pulls the roster, every scorecard (who played S1, S2, D1–D3), and each player's estimated dynamic rating.</li>
+  <ol><li>Type part of a team name, club or captain above, press <b>Find team</b>, and click the teams you want.</li>
+  <li>Scout pulls the roster, every scorecard (who played S1, S2, D1–D3), and each player's estimated dynamic rating.</li>
   <li>Scout your own team too and mark it <b>This is my team</b>. The Matchup tab then builds your best lineup against theirs.</li></ol></div>`;
 }
 
@@ -935,4 +872,5 @@ function renderPlan(P, t, A) {
 
 $("#adminBtn").onclick = openAdmin;
 $("#adminCancel").onclick = () => $("#adminDlg").close();
+initLive();
 boot();

@@ -9,6 +9,8 @@ const { open } = require("./lib/db");
 const { Fetcher } = require("./lib/fetcher");
 const { searchTeams, scoutTeam, refreshAll, Jobs } = require("./lib/scout");
 const { importPages } = require("./lib/import");
+const { parseSearch } = require("./lib/parse");
+const { helperZip } = require("./lib/helper");
 const { writePlan } = require("./lib/plan");
 
 function createApp(options = {}) {
@@ -146,6 +148,11 @@ function createApp(options = {}) {
     });
     res.json(jobs.view(job));
   });
+  // Reads a team-search page that came through the person's own TennisRecord tab.
+  app.post("/api/parse-search", adminOnly, (req, res) => {
+    try { res.json(parseSearch(String((req.body && req.body.html) || ""))); }
+    catch (e) { res.status(422).json({ error: e.message }); }
+  });
   // Pages a person opened in their own browser and pasted or saved here. Nothing is fetched from TennisRecord.
   app.post("/api/import", adminOnly, (req, res) => {
     const pages = Array.isArray(req.body && req.body.pages) ? req.body.pages.slice(0, 100) : [];
@@ -199,6 +206,13 @@ function createApp(options = {}) {
     res.json(rec);
   }));
 
+  // The browser helper, locked to this site's own address.
+  app.get("/sectionals-scout-helper.zip", (req, res) => {
+    const host = String(req.get("host") || "");
+    if (!/^[a-z0-9.-]+(:\d+)?$/i.test(host)) return res.status(400).end();
+    res.set({ "Content-Type": "application/zip", "Content-Disposition": 'attachment; filename="sectionals-scout-helper.zip"', "Cache-Control": "no-cache" });
+    res.send(helperZip(`${req.protocol}://${host}`));
+  });
   app.get("/healthz", (req, res) => res.json({ ok: true }));
   // no-cache = browsers re-check (cheap 304s), so a redeploy shows up right away instead of mixing old and new files
   app.use(express.static(path.join(__dirname, "public"), { index: "index.html", setHeaders: (res) => res.set("Cache-Control", "no-cache") }));

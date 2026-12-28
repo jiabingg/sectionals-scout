@@ -32,23 +32,40 @@
       </select></div>
     <div class="field grow"><label class="eyebrow" for="teamInput">Team name (or part of it)</label>
       <input type="text" id="teamInput" placeholder="e.g. Irvine, LBTC, PVTC/Smith" autocomplete="off"></div>
-    <label class="check" for="deepChk"><input type="checkbox" id="deepChk" checked> Player deep scan</label>
     <button class="btn primary" id="searchBtn" type="submit">Find team</button>
   </form>
   <div style="flex-basis:100%;min-width:0">
     <div class="results" id="results"></div>
     <div class="status" id="status" hidden><div class="num" id="statusText"></div><div class="bar"><i id="statusBar"></i></div></div>
-    <details class="imp" id="impBox">
-      <summary><b>Add pages by hand</b> <span class="muted">for when TennisRecord won't answer this site</span></summary>
-      <ol>
-        <li>On a computer, open the team on <a href="https://www.tennisrecord.com/adult/teamsearch.aspx" target="_blank" rel="noopener noreferrer">TennisRecord</a>.</li>
-        <li>On the team's page press <kbd>Ctrl</kbd>+<kbd>A</kbd>, then <kbd>Ctrl</kbd>+<kbd>C</kbd> (<kbd>⌘</kbd> on a Mac).</li>
-        <li>Come back here, click the box and press <kbd>Ctrl</kbd>+<kbd>V</kbd>. Links to the team's scorecards then appear below; copy those the same way.</li>
-      </ol>
-      <div class="impzone" id="impZone" tabindex="0" role="button" aria-label="Paste a TennisRecord page here, or press Enter to choose saved pages">Click here and paste a page <span class="muted">or drop saved .html pages, or <u id="impPick">choose files</u></span></div>
-      <input type="file" id="impFile" accept=".html,.htm,.mhtml,.mht" multiple hidden>
-      <div id="impLog" aria-live="polite"></div>
-      <div id="impTodo"></div>
+    <div id="queue" class="queue" aria-live="polite"></div>
+    <details class="imp setup" id="setupBox">
+      <summary><b>Set up this computer</b> <span class="muted">one time, about 2 minutes</span></summary>
+      <p id="setupPhone" hidden>Adding and refreshing teams needs a computer with Chrome or Edge. Reports, notes and line-ups all work on your phone.</p>
+      <div id="setupMain">
+        <p>TennisRecord only answers real web browsers, not this site’s server. This small helper lets Scout look teams up through your browser, so you never leave this page.</p>
+        <p id="setupOther" class="hot" hidden>The helper needs Chrome or Edge. Open this site in one of them.</p>
+        <ol>
+          <li><a class="btn small primary" href="/sectionals-scout-helper.zip" download>Download the helper</a> then right-click the file and choose <b>Extract All</b>. Keep the folder somewhere permanent.</li>
+          <li>Paste <kbd id="extAddr">chrome://extensions</kbd> <button class="btn small" type="button" id="extCopy">Copy</button> into the address bar and turn on <b>Developer mode</b>.</li>
+          <li>Click <b>Load unpacked</b> and pick the extracted folder. This box disappears when it’s working.</li>
+        </ol>
+        <details class="imp" id="altBox">
+          <summary>Can’t install it? <span class="muted">Work computers sometimes block this</span> <span id="tabState"></span></summary>
+          <p><b>Bookmark.</b> Drag <a class="btn small bm" id="bmLink" href="#">Sectionals Scout</a> to your bookmarks bar once. Each session, <button class="btn small" type="button" id="tabOpen">Open TennisRecord</button> and click the bookmark on that tab, then come back here.</p>
+          <details class="imp" id="impBox">
+            <summary><b>Add pages by hand</b> <span class="muted">backup: copy and paste pages yourself</span></summary>
+            <ol>
+              <li>On a computer, open the team on <a href="https://www.tennisrecord.com/adult/teamsearch.aspx" target="_blank" rel="noopener noreferrer">TennisRecord</a>.</li>
+              <li>On the team's page press <kbd>Ctrl</kbd>+<kbd>A</kbd>, then <kbd>Ctrl</kbd>+<kbd>C</kbd> (<kbd>⌘</kbd> on a Mac).</li>
+              <li>Come back here, click the box and press <kbd>Ctrl</kbd>+<kbd>V</kbd>. Links to the team's scorecards then appear below; copy those the same way.</li>
+            </ol>
+            <div class="impzone" id="impZone" tabindex="0" role="button" aria-label="Paste a TennisRecord page here, or press Enter to choose saved pages">Click here and paste a page <span class="muted">or drop saved .html pages, or <u id="impPick">choose files</u></span></div>
+            <input type="file" id="impFile" accept=".html,.htm,.mhtml,.mht" multiple hidden>
+            <div id="impLog" aria-live="polite"></div>
+            <div id="impTodo"></div>
+          </details>
+        </details>
+      </div>
     </details>
   </div>
 </div></section>
@@ -101,6 +118,7 @@
 
 <div class="tip" id="tip" hidden></div>
 <script src="/core.js"></script>
+<script src="/live.js"></script>
 <script src="/app.js"></script>
 </body>
 </html>

@@ -244,3 +244,19 @@ tr.dqrow td:first-child{color:var(--ink2)}
 .impzone:focus,.impzone.over{border-color:var(--court);outline:none}
 #impLog{margin-top:8px}.impok{color:var(--good)}
 .imptodo{margin-top:10px;border-top:1px solid var(--line);padding-top:8px}
+.imp .bm{color:var(--court-ink);text-decoration:none;cursor:grab;display:inline-block}
+.imp li{margin:6px 0}
+.setup{border:1px solid var(--line);border-radius:8px;padding:10px 12px}
+.setup p{margin:8px 0;max-width:75ch}
+.queue{display:flex;flex-direction:column;gap:4px;margin-top:8px;align-items:flex-start}
+.queue:empty{display:none}
+.qrow{display:flex;gap:8px;align-items:center;flex-wrap:wrap;font-size:13px;width:100%}
+.qrow .qname{font-weight:600;min-width:0;overflow-wrap:anywhere}
+.qrow.ok>b{color:var(--good)}.qrow.err>b,.qrow.err .muted{color:var(--bad)}
+.qbar{flex:0 1 160px;height:6px;background:var(--sunk);border-radius:4px;overflow:hidden}
+.qbar>i{display:block;height:100%;background:var(--court);transition:width .25s}
+.results{align-items:center}
+.results button.saved,.results button.adding{background:transparent;color:var(--ink3)}
+.results button.clr{background:none;border-color:transparent;text-decoration:underline}
+.peers{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-top:8px}
+.peers .eyebrow{flex-basis:100%}
