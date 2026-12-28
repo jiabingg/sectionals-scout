@@ -69,6 +69,7 @@ Setting `ADMIN_PASSWORD` keeps strangers who find the link from running lookups.
 
 - **"unable to open database file"** on Railway: add `RAILWAY_RUN_UID=0` and check the volume is mounted at `/data`.
 - **Search or scout fails with a parse message**: TennisRecord changed its page layout. The parsers are in `lib/parse.js`, and `test/fixtures/pages.js` mirrors the markup they expect.
+- **"asking this server to verify it's a browser"**: TennisRecord is showing its bot check to the server. The app doesn't try to get around it; ask TennisRecord for permission/access. Saved reports keep working.
 - **"took longer than 90 s"**: TennisRecord is slow or down. Try again later, or raise `REQUEST_TIMEOUT_MS`.
 - **Works on your PC but not online**: some sites block cloud-provider addresses.
 

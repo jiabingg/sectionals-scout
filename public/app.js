@@ -153,7 +153,10 @@ $("#searchForm").addEventListener("submit", async (ev) => {
     const hits = r.teams || [];
     if (!hits.length) showMsg(`No ${esc(year)} ${esc(ME.section)} teams match “${esc(q)}”. Try a shorter piece of the name (a club or captain), another league type, or another season.`);
     else if (hits.length === 1) await scout(hits[0], year);
-    else showHits(hits, year);
+    else {
+      showHits(hits, year);
+      if (r.truncated) showMsg(`TennisRecord only lists the first ${hits.length} teams for “${esc(q)}”. If yours isn’t below, type more of the name or pick a league type.`);
+    }
   } catch (e) { progress(null); showMsg(explain(e), "err"); }
   finally { S.busy = false; $("#searchBtn").disabled = false; }
 });
@@ -161,7 +164,7 @@ $("#searchForm").addEventListener("submit", async (ev) => {
 function showHits(hits, year) {
   lastHits = { hits, year };
   const info = (h) => [h.type, h.gender && h.level ? h.gender + " " + h.level : h.level].filter(Boolean).join(" · ");
-  $("#results").innerHTML = `<span class="eyebrow" style="align-self:center">${hits.length} teams · pick one</span>` + hits.slice(0, 60).map((h, i) => `<button type="button" data-i="${i}">${esc(h.name)} <span class="muted">${esc(info(h))}</span></button>`).join("");
+  $("#results").innerHTML = `<span class="eyebrow" style="align-self:center">${hits.length} teams · pick one</span>` + hits.slice(0, 100).map((h, i) => `<button type="button" data-i="${i}">${esc(h.name)} <span class="muted">${esc(info(h))}</span></button>`).join("");
   $("#results").querySelectorAll("button").forEach((b) => (b.onclick = async () => {
     if (S.busy) return;
     S.busy = true; showMsg("");
