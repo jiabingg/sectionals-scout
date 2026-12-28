@@ -231,3 +231,16 @@ tr.dqrow td:first-child{color:var(--ink2)}
 .allowdq { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--ink2); cursor: pointer; user-select: none; }
 .allowdq input { margin: 0; }
 .sec > .allowdq { margin: 2px 0 4px; }
+
+/* add pages by hand */
+.imp{margin-top:10px;font-size:13px}
+.imp summary{cursor:pointer}
+.imp ol{margin:8px 0;padding-left:20px}
+.imp ul{margin:4px 0 8px;padding-left:20px;columns:260px}
+.imp a{color:inherit;text-decoration:underline}
+.imp a:visited{color:var(--ink3)}
+.imp kbd{border:1px solid var(--line);border-radius:4px;padding:0 4px;font:inherit;font-size:12px}
+.impzone{border:2px dashed var(--line);border-radius:8px;padding:16px;text-align:center;cursor:pointer}
+.impzone:focus,.impzone.over{border-color:var(--court);outline:none}
+#impLog{margin-top:8px}.impok{color:var(--good)}
+.imptodo{margin-top:10px;border-top:1px solid var(--line);padding-top:8px}

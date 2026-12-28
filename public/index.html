@@ -38,6 +38,18 @@
   <div style="flex-basis:100%;min-width:0">
     <div class="results" id="results"></div>
     <div class="status" id="status" hidden><div class="num" id="statusText"></div><div class="bar"><i id="statusBar"></i></div></div>
+    <details class="imp" id="impBox">
+      <summary><b>Add pages by hand</b> <span class="muted">for when TennisRecord won't answer this site</span></summary>
+      <ol>
+        <li>On a computer, open the team on <a href="https://www.tennisrecord.com/adult/teamsearch.aspx" target="_blank" rel="noopener noreferrer">TennisRecord</a>.</li>
+        <li>On the team's page press <kbd>Ctrl</kbd>+<kbd>A</kbd>, then <kbd>Ctrl</kbd>+<kbd>C</kbd> (<kbd>⌘</kbd> on a Mac).</li>
+        <li>Come back here, click the box and press <kbd>Ctrl</kbd>+<kbd>V</kbd>. Links to the team's scorecards then appear below; copy those the same way.</li>
+      </ol>
+      <div class="impzone" id="impZone" tabindex="0" role="button" aria-label="Paste a TennisRecord page here, or press Enter to choose saved pages">Click here and paste a page <span class="muted">or drop saved .html pages, or <u id="impPick">choose files</u></span></div>
+      <input type="file" id="impFile" accept=".html,.htm,.mhtml,.mht" multiple hidden>
+      <div id="impLog" aria-live="polite"></div>
+      <div id="impTodo"></div>
+    </details>
   </div>
 </div></section>
 <div class="wrap"><div id="msg"></div></div>

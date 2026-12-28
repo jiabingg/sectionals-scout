@@ -69,7 +69,7 @@ Setting `ADMIN_PASSWORD` keeps strangers who find the link from running lookups.
 
 - **"unable to open database file"** on Railway: add `RAILWAY_RUN_UID=0` and check the volume is mounted at `/data`.
 - **Search or scout fails with a parse message**: TennisRecord changed its page layout. The parsers are in `lib/parse.js`, and `test/fixtures/pages.js` mirrors the markup they expect.
-- **"asking this server to verify it's a browser"**: TennisRecord is showing its bot check to the server. The app doesn't try to get around it; ask TennisRecord for permission/access. Saved reports keep working.
+- **"asking this server to verify it's a browser"**: TennisRecord is showing its bot check to the server. The app doesn't try to get around it; use **Add pages by hand** (under the search box): open each page in your own browser, Ctrl+A, Ctrl+C, paste it on the site. Saved reports keep working.
 - **"took longer than 90 s"**: TennisRecord is slow or down. Try again later, or raise `REQUEST_TIMEOUT_MS`.
 - **Works on your PC but not online**: some sites block cloud-provider addresses.
 
@@ -79,6 +79,7 @@ Setting `ADMIN_PASSWORD` keeps strangers who find the link from running lookups.
 server.js           Express app: API, admin password, jobs
 lib/parse.js        TennisRecord HTML parsers
 lib/scout.js        search + scout pipelines, job runner
+lib/import.js       reports from pages pasted or saved by hand (no fetching)
 lib/fetcher.js      polite HTTP client with caching
 lib/plan.js         Claude API call for game plans
 lib/db.js           SQLite schema

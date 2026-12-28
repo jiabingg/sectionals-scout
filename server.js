@@ -8,6 +8,7 @@ const cfg = require("./lib/config");
 const { open } = require("./lib/db");
 const { Fetcher } = require("./lib/fetcher");
 const { searchTeams, scoutTeam, refreshAll, Jobs } = require("./lib/scout");
+const { importPages } = require("./lib/import");
 const { writePlan } = require("./lib/plan");
 
 function createApp(options = {}) {
@@ -144,6 +145,17 @@ function createApp(options = {}) {
       return { key: team.key, name: team.name, players: team.roster.length, scorecards: team.matches.length, deep: Object.keys(team.deep).length > 0 };
     });
     res.json(jobs.view(job));
+  });
+  // Pages a person opened in their own browser and pasted or saved here. Nothing is fetched from TennisRecord.
+  app.post("/api/import", adminOnly, (req, res) => {
+    const pages = Array.isArray(req.body && req.body.pages) ? req.body.pages.slice(0, 100) : [];
+    if (!pages.length) return res.status(400).json({ error: "No pages to add." });
+    const saved = Q.teams.all().map((r) => { try { return Object.assign(JSON.parse(r.json), { key: r.key }); } catch (e) { return null; } }).filter(Boolean);
+    const { changed, results } = importPages(saved, pages);
+    db.exec("BEGIN");
+    try { changed.forEach((t) => Q.putTeam.run(t.key, t.name, t.year, t.league || "", JSON.stringify(t), t.fetchedAt)); db.exec("COMMIT"); }
+    catch (e) { db.exec("ROLLBACK"); throw e; }
+    res.json({ results });
   });
   // Refresh one saved team (same season, s tag, search level and deep-scan setting as when it was scouted).
   app.post("/api/teams/:key/refresh", adminOnly, (req, res) => {

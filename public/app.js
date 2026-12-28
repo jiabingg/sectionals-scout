@@ -129,6 +129,7 @@ async function saveCfg(patch) {
 function explain(e) {
   const c = e && e.code;
   if (c === "user_cancel") return "Stopped. Anything already saved is still on the board.";
+  if (c === "blocked") { $("#impBox").open = true; return esc(e.message) + " You can still add teams with <b>Add pages by hand</b> above."; }
   return esc((e && e.message) || "Something interrupted the lookup. Try again in a moment.");
 }
 function showMsg(html, kind) { $("#msg").innerHTML = html ? `<div class="notice ${kind || ""}" style="margin-top:10px">${html}</div>` : ""; }
@@ -173,6 +174,106 @@ function showHits(hits, year) {
     finally { S.busy = false; progress(null); }
   }));
 }
+
+// ---------- add pages by hand (pasted or saved from the person's own browser) ----------
+const TRSITE = "https://www.tennisrecord.com/adult/";
+// Keep only what the parsers read; drops ads, scripts and styling before anything is sent.
+function slimPage(raw, label) {
+  const url = (raw.match(/saved from url=\(\d+\)(\S+)/) || raw.match(/^Snapshot-Content-Location:\s*(\S+)/m) || [])[1] || "";
+  const d = new DOMParser().parseFromString(raw, "text/html"); // inert: scripts don't run, images don't load
+  const verify = /Browser Verification/i.test(d.title);
+  const root = d.querySelector("main") || d.body;
+  root.querySelectorAll("script,style,noscript,iframe,svg,link,meta,form,ins").forEach((e) => e.remove());
+  root.querySelectorAll("img").forEach((e) => { if (e.getAttribute("alt") !== "Winner") e.remove(); });
+  root.querySelectorAll("*").forEach((e) => [...e.attributes].forEach((a) => { if (!["class", "href", "alt", "colspan"].includes(a.name)) e.removeAttribute(a.name); }));
+  return { label, url, html: verify ? "<title>Browser Verification</title>" : `<main>${root.innerHTML}</main>` };
+}
+// Chrome's "Webpage, Single File" format: pull out the main HTML part.
+function fromMhtml(txt) {
+  const loc = (txt.match(/^Snapshot-Content-Location:\s*(\S+)/m) || [])[1] || "";
+  const b = (txt.match(/boundary="?([^"\r\n;]+)/i) || [])[1];
+  const part = b && txt.split("--" + b).find((p) => /^Content-Type:\s*text\/html/im.test(p));
+  if (!part) return txt;
+  const at = part.search(/\r?\n\r?\n/);
+  let body = part.slice(at).trim();
+  if (/quoted-printable/i.test(part.slice(0, at))) {
+    body = body.replace(/=\r?\n/g, "");
+    const bytes = []; const enc = new TextEncoder();
+    for (let i = 0; i < body.length; i++) {
+      if (body[i] === "=" && /^[0-9A-F]{2}$/i.test(body.substr(i + 1, 2))) { bytes.push(parseInt(body.substr(i + 1, 2), 16)); i += 2; }
+      else { const c = body.charCodeAt(i); if (c < 128) bytes.push(c); else bytes.push(...enc.encode(body[i])); }
+    }
+    body = new TextDecoder().decode(new Uint8Array(bytes));
+  }
+  return `<!-- saved from url=(0)${loc} -->` + body;
+}
+async function importRaw(list) {
+  if (!isAdmin() || !list.length) return;
+  if (S.busy) return impSay([{ status: "error", detail: "Still working on the last one. Paste again in a moment." }]);
+  S.busy = true; $("#impBox").open = true;
+  try {
+    const pages = list.map((x) => slimPage(x.raw, x.label)).sort((a, b) => /Schedule/.test(b.html) - /Schedule/.test(a.html)); // team pages go first
+    const results = [];
+    for (let i = 0; i < pages.length;) {
+      const batch = []; let n = 0;
+      while (i < pages.length && batch.length < 40 && (!batch.length || n + pages[i].html.length < 9e5)) { n += pages[i].html.length; batch.push(pages[i++]); }
+      results.push(...(await api("/api/import", { method: "POST", body: { pages: batch } })).results);
+    }
+    const key = (results.find((r) => r.status === "ok" && /^Team page/.test(r.detail)) || {}).key;
+    if (results.some((r) => r.status === "ok")) {
+      S.mine = null; S.custom = null;
+      if (S.example) S.example = false;
+      await loadState();
+      if (key && key !== S.cfg.oppKey) { S.tab = "overview"; await saveCfg({ oppKey: key }); }
+    }
+    impSay(results);
+  } catch (e) { impSay([{ status: "error", detail: e.message || "That didn't go through. Try again." }]); }
+  finally { S.busy = false; }
+}
+function impSay(results) {
+  $("#impLog").innerHTML = results.map((r) => `<div class="${r.status === "ok" ? "impok" : "hot"}">${r.status === "ok" ? "✓ Added" : "✗"} ${esc(r.detail)}${r.status !== "ok" && r.label ? ` <span class="muted">(${esc(r.label)})</span>` : ""}</div>`).join("");
+}
+// What the open team still needs, as links to open in the person's own browser.
+function renderImport(t) {
+  const el = $("#impTodo");
+  if (!t || t.example) { el.innerHTML = ""; return; }
+  const link = (page, q, text) => `<a href="${esc(TRSITE + page + ".aspx?" + Object.entries(q).filter((x) => x[1]).map(([k, v]) => k + "=" + encodeURIComponent(v)).join("&"))}" target="_blank" rel="noopener noreferrer">${esc(text)}</a>`;
+  const page = link("teamprofile", { year: t.year, teamname: t.name, s: t.s }, "team page");
+  if (!t.schedule) { el.innerHTML = `<div class="imptodo"><b>${esc(dn(t))}</b>: to update it by hand, start with its ${page}.</div>`; return; }
+  const have = new Set((t.matches || []).map((m) => m.mid));
+  const played = t.schedule.filter((x) => !/^0\s*-\s*0$/.test(x.result || ""));
+  const need = played.filter((x) => !have.has(x.mid));
+  const noStats = t.roster.filter((p) => !(t.deep || {})[p.name]);
+  const mixed = /Mixed/i.test(t.league || "");
+  el.innerHTML = `<div class="imptodo"><b>${esc(dn(t))}</b>: ${played.length - need.length} of ${played.length} scorecards added. For new matches, paste its ${page} again.
+    ${need.length ? `<div class="eyebrow">Scorecards to add</div><ul>${need.map((x) => `<li>${link("matchresults", { year: t.year, mid: x.mid }, `${x.date || ""} vs ${x.opp || "?"}`)}</li>`).join("")}</ul>` : ""}
+    ${noStats.length ? `<details ${mixed ? "open" : ""}><summary>Player pages (${mixed ? "needed for mixed: they say who is M or F" : "optional: more exact ratings"}) · ${noStats.length} left</summary><ul>${noStats.map((p) => `<li>${link("playerstats", { playername: p.name, s: p.s, year: t.year }, p.name)}</li>`).join("")}</ul></details>` : ""}</div>`;
+}
+(function wireImport() {
+  const zone = $("#impZone"), file = $("#impFile");
+  const files = async (fl) => {
+    const ok = [...fl].filter((f) => /\.(html?|mhtml?|mht)$/i.test(f.name) && f.size < 2e7);
+    if (!ok.length) return impSay([{ status: "error", detail: "Pick saved pages ending in .html or .mhtml." }]);
+    importRaw(await Promise.all(ok.map(async (f) => { const txt = await f.text(); return { label: f.name, raw: /\.mht(ml)?$/i.test(f.name) ? fromMhtml(txt) : txt }; })));
+  };
+  $("#impPick").onclick = (e) => { e.stopPropagation(); file.click(); };
+  zone.onclick = () => zone.focus();
+  zone.onkeydown = (e) => { if (e.key === "Enter") file.click(); };
+  file.onchange = () => { files(file.files); file.value = ""; };
+  zone.ondragover = (e) => { e.preventDefault(); zone.classList.add("over"); };
+  zone.ondragleave = () => zone.classList.remove("over");
+  zone.ondrop = (e) => { e.preventDefault(); zone.classList.remove("over"); files(e.dataTransfer.files); };
+  document.addEventListener("paste", (e) => {
+    if (!isAdmin() || (e.target.closest && e.target.closest("input,textarea,dialog"))) return;
+    const dt = e.clipboardData;
+    if (dt.files.length) { e.preventDefault(); return void files(dt.files); }
+    const raw = dt.getData("text/html");
+    if (!raw && document.activeElement !== zone) return;
+    e.preventDefault();
+    if (!raw) { impSay([{ status: "error", detail: "That was plain text. On the TennisRecord page press Ctrl+A, Ctrl+C, then paste here." }]); return; }
+    importRaw([{ raw, label: "" }]);
+  });
+})();
 
 // ---------- scout ----------
 async function scout(hit, year, opts) {
@@ -485,6 +586,7 @@ function renderReport() {
     const o = matchupOpponent();
     if (o) { S.mine = null; S.custom = null; return saveCfg({ oppKey: o.key }); } // re-renders board + report with the opponent
   }
+  renderImport(t);
   if (!t) { el.innerHTML = emptyState(); return; }
   const A = analysis(t);
   const isMine = t.key === S.cfg.myKey;
